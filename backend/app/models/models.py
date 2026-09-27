@@ -8,9 +8,11 @@ class User(db.Model):
     password = db.Column(db.String(255), nullable=False)
     is_premium = db.Column(db.Boolean, default=False)
     plan_type = db.Column(db.String(20), default='free')
+    premium_expires_at = db.Column(db.String(50), nullable=True)
     reminder_frequency = db.Column(db.String(50), default='biweekly')
     phone = db.Column(db.String(20), nullable=True)
-    avatar = db.Column(db.Text, nullable=True)  # Base64 encoded image or URL
+    avatar = db.Column(db.Text, nullable=True)
+    mp_customer_id = db.Column(db.String(80), nullable=True, index=True)
 
     notifications_enabled = db.Column(db.Boolean, default=True)
     notif_maintenance = db.Column(db.Boolean, default=True)
@@ -29,6 +31,9 @@ class User(db.Model):
 
     vehicles = db.relationship('Vehicle', backref='owner', lazy=True, cascade='all, delete-orphan')
     notifications = db.relationship('Notification', backref='user', lazy=True, cascade='all, delete-orphan')
+    subscriptions = db.relationship('Subscription', backref='user', lazy=True, cascade='all, delete-orphan')
+    saved_cards = db.relationship('SavedCard', backref='user', lazy=True, cascade='all, delete-orphan')
+    invoices = db.relationship('Invoice', backref='user', lazy=True, cascade='all, delete-orphan')
 
     def to_dict(self):
         return {
@@ -38,6 +43,7 @@ class User(db.Model):
             'phone': self.phone,
             'is_premium': self.is_premium,
             'plan_type': self.plan_type,
+            'premium_expires_at': self.premium_expires_at,
             'reminder_frequency': self.reminder_frequency,
             'avatar_url': self.avatar,
             'avatar': self.avatar,
@@ -186,3 +192,135 @@ class Notification(db.Model):
             'created_at': self.created_at,
         }
 
+
+class Subscription(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    plan_type = db.Column(db.String(20), nullable=False)
+    amount = db.Column(db.Float, nullable=False)
+    mp_preapproval_id = db.Column(db.String(80), nullable=True, index=True)
+    mp_preapproval_plan_id = db.Column(db.String(80), nullable=True)
+    mp_payer_email = db.Column(db.String(120), nullable=True)
+    mp_payment_id = db.Column(db.String(80), nullable=True)
+    mp_payment_method = db.Column(db.String(30), nullable=True)
+    init_point = db.Column(db.Text, nullable=True)
+    status = db.Column(db.String(30), default='pending', nullable=False)
+    raw_payload = db.Column(db.JSON, default={})
+    created_at = db.Column(db.String(50), nullable=False)
+    updated_at = db.Column(db.String(50), nullable=False)
+
+    billing_day = db.Column(db.Integer, nullable=True)
+    next_payment_date = db.Column(db.String(50), nullable=True)
+    installments_count = db.Column(db.Integer, default=1, nullable=False)
+    renewal_mode = db.Column(db.String(20), default='auto', nullable=False)
+    mp_customer_id = db.Column(db.String(80), nullable=True)
+    default_mp_card_id = db.Column(db.String(80), nullable=True)
+
+    invoices = db.relationship('Invoice', backref='subscription', lazy=True, cascade='all, delete-orphan')
+
+    __table_args__ = (
+        db.Index('idx_subs_mp_preapproval', 'mp_preapproval_id'),
+        db.Index('idx_subs_user_status', 'user_id', 'status'),
+    )
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'user_id': self.user_id,
+            'plan_type': self.plan_type,
+            'amount': self.amount,
+            'mp_preapproval_id': self.mp_preapproval_id,
+            'mp_preapproval_plan_id': self.mp_preapproval_plan_id,
+            'mp_payment_id': self.mp_payment_id,
+            'mp_payment_method': self.mp_payment_method,
+            'init_point': self.init_point,
+            'status': self.status,
+            'created_at': self.created_at,
+            'updated_at': self.updated_at,
+            'billing_day': self.billing_day,
+            'next_payment_date': self.next_payment_date,
+            'installments_count': self.installments_count or 1,
+            'renewal_mode': self.renewal_mode or 'auto',
+            'mp_customer_id': self.mp_customer_id,
+            'default_mp_card_id': self.default_mp_card_id,
+        }
+
+
+
+class SavedCard(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    mp_customer_id = db.Column(db.String(80), nullable=True, index=True)
+    mp_card_id = db.Column(db.String(80), nullable=False, index=True)
+    card_brand = db.Column(db.String(30), nullable=True)
+    card_last_four_digits = db.Column(db.String(4), nullable=True)
+    expiration_month = db.Column(db.Integer, nullable=True)
+    expiration_year = db.Column(db.Integer, nullable=True)
+    cardholder_name = db.Column(db.String(120), nullable=True)
+    is_default = db.Column(db.Boolean, default=False, nullable=False)
+    created_at = db.Column(db.String(50), nullable=False)
+    updated_at = db.Column(db.String(50), nullable=False)
+
+    __table_args__ = (
+        db.Index('idx_savedcard_user_default', 'user_id', 'is_default'),
+    )
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'user_id': self.user_id,
+            'mp_customer_id': self.mp_customer_id,
+            'mp_card_id': self.mp_card_id,
+            'card_brand': self.card_brand,
+            'card_last_four_digits': self.card_last_four_digits,
+            'expiration_month': self.expiration_month,
+            'expiration_year': self.expiration_year,
+            'cardholder_name': self.cardholder_name,
+            'is_default': bool(self.is_default),
+            'created_at': self.created_at,
+            'updated_at': self.updated_at,
+        }
+
+
+class Invoice(db.Model):
+    id = db.Column(db.Integer, primary_key=True)
+    user_id = db.Column(db.Integer, db.ForeignKey('user.id'), nullable=False, index=True)
+    subscription_id = db.Column(db.Integer, db.ForeignKey('subscription.id'), nullable=True, index=True)
+    mp_payment_id = db.Column(db.String(80), nullable=True, index=True)
+    mp_preapproval_id = db.Column(db.String(80), nullable=True, index=True)
+    amount = db.Column(db.Float, nullable=False)
+    currency = db.Column(db.String(10), default='BRL', nullable=False)
+    due_date = db.Column(db.String(50), nullable=True)
+    paid_date = db.Column(db.String(50), nullable=True)
+    status = db.Column(db.String(30), default='pending', nullable=False)
+    installments = db.Column(db.Integer, default=1, nullable=False)
+    payment_method = db.Column(db.String(50), nullable=True)
+    plan_type = db.Column(db.String(20), nullable=True)
+    description = db.Column(db.String(200), nullable=True)
+    raw_payload = db.Column(db.JSON, default={})
+    created_at = db.Column(db.String(50), nullable=False)
+    updated_at = db.Column(db.String(50), nullable=False)
+
+    __table_args__ = (
+        db.Index('idx_invoice_user_status', 'user_id', 'status'),
+    )
+
+    def to_dict(self):
+        return {
+            'id': self.id,
+            'user_id': self.user_id,
+            'subscription_id': self.subscription_id,
+            'mp_payment_id': self.mp_payment_id,
+            'mp_preapproval_id': self.mp_preapproval_id,
+            'amount': self.amount,
+            'currency': self.currency,
+            'due_date': self.due_date,
+            'paid_date': self.paid_date,
+            'status': self.status,
+            'installments': self.installments or 1,
+            'payment_method': self.payment_method,
+            'plan_type': self.plan_type,
+            'description': self.description,
+            'created_at': self.created_at,
+            'updated_at': self.updated_at,
+        }

@@ -3,8 +3,10 @@ import { View, Text, Image, TextInput, TouchableOpacity, StyleSheet, SafeAreaVie
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import axios from 'axios';
 import API_BASE_URL from '../api';
+import { useLanguage } from '../contexts/LanguageContext';
 
 const RegisterScreen = ({ navigation }) => {
+  const { t } = useLanguage();
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -37,13 +39,13 @@ const RegisterScreen = ({ navigation }) => {
     console.log('Iniciando processo de cadastro...');
     if (!fullName || !email || !password || !confirmPassword) {
       console.log('Erro: Campos não preenchidos');
-      showModal('error', 'Erro', 'Por favor, preencha todos os campos');
+      showModal('error', t('error'), 'Por favor, preencha todos os campos');
       return;
     }
 
     if (password !== confirmPassword) {
       console.log('Erro: Senhas não coincidem');
-      showModal('error', 'Erro', 'As senhas não coincidem');
+      showModal('error', t('error'), t('register_password_mismatch'));
       return;
     }
 
@@ -62,7 +64,7 @@ const RegisterScreen = ({ navigation }) => {
       
       const newUser = response.data.user;
       setModalUser(newUser);
-      showModal('success', 'Conta criada com sucesso!', 'Sua conta foi criada. Vamos cadastrar seu veículo.');
+      showModal('success', t('register_success'), 'Sua conta foi criada. Vamos cadastrar seu veículo.');
       
     } catch (error) {
       console.error('Erro no cadastro:', error.response?.data || error.message);
@@ -93,18 +95,20 @@ const RegisterScreen = ({ navigation }) => {
         
         <View style={styles.formCard}>
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Nome completo</Text>
+            <Text style={styles.label}>{t('register_name_label')}</Text>
             <TextInput
               style={styles.input}
+              placeholder={t('register_name_placeholder')}
               value={fullName}
               onChangeText={setFullName}
             />
           </View>
           
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Email</Text>
+            <Text style={styles.label}>{t('register_email_label')}</Text>
             <TextInput
               style={styles.input}
+              placeholder={t('register_email_placeholder')}
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
@@ -113,9 +117,10 @@ const RegisterScreen = ({ navigation }) => {
           </View>
           
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Senha</Text>
+            <Text style={styles.label}>{t('register_password_label')}</Text>
             <TextInput
               style={styles.input}
+              placeholder={t('register_password_placeholder')}
               value={password}
               onChangeText={setPassword}
               secureTextEntry
@@ -123,9 +128,10 @@ const RegisterScreen = ({ navigation }) => {
           </View>
           
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Confirmação de senha</Text>
+            <Text style={styles.label}>{t('register_confirm_label')}</Text>
             <TextInput
               style={styles.input}
+              placeholder={t('register_confirm_placeholder')}
               value={confirmPassword}
               onChangeText={setConfirmPassword}
               secureTextEntry
@@ -136,7 +142,7 @@ const RegisterScreen = ({ navigation }) => {
             {isLoading ? (
               <ActivityIndicator size="small" color="#fff" />
             ) : (
-              <Text style={styles.registerButtonText}>Cadastrar</Text>
+              <Text style={styles.registerButtonText}>{t('register_cta')}</Text>
             )}
           </TouchableOpacity>
           
@@ -158,7 +164,7 @@ const RegisterScreen = ({ navigation }) => {
             <Text style={styles.modalTitle}>{modalTitle}</Text>
             <Text style={styles.modalText}>{modalMessage}</Text>
             <TouchableOpacity style={styles.modalButton} onPress={handleModalClose}>
-              <Text style={styles.modalButtonText}>OK</Text>
+              <Text style={styles.modalButtonText}>{t('ok')}</Text>
             </TouchableOpacity>
           </View>
         </View>

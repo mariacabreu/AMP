@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { View, StyleSheet, ScrollView, Platform, Alert } from 'react-native';
+import { View, StyleSheet, ScrollView, Platform } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import axios from 'axios';
 import { useFocusEffect } from '@react-navigation/native';
@@ -10,8 +10,10 @@ import WelcomeBanner from '../components/Home/WelcomeBanner';
 import DashboardGrid from '../components/Home/DashboardGrid';
 import AMPAlertModal from '../components/Common/AMPAlertModal';
 import NotificationService from '../utils/NotificationService';
+import { useLanguage } from '../contexts/LanguageContext';
 
 const HomeScreen = ({ navigation, route }) => {
+  const { t } = useLanguage();
   const loggedUser = route.params?.user;
 
   const [status, setStatus] = useState({
@@ -34,11 +36,16 @@ const HomeScreen = ({ navigation, route }) => {
     type: 'info',
     title: '',
     message: '',
+    confirmButtonText: 'Ok',
+    cancelButtonText: 'Cancelar',
+    onConfirm: () => setModalVisible(false),
+    onCancel: () => setModalVisible(false),
   });
 
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
   const [planType, setPlanType] = useState(loggedUser?.plan_type || null);
+  const [premiumExpiresAt, setPremiumExpiresAt] = useState(loggedUser?.premium_expires_at || null);
   const [vehicle, setVehicle] = useState(null);
   const [notificationsEnabled, setNotificationsEnabled] = useState(true);
   const unsubscribedRef = useRef(null);
@@ -92,6 +99,7 @@ const HomeScreen = ({ navigation, route }) => {
         const userResponse = await axios.get(`${API_BASE_URL}/user/${userId}`);
         isPremium = userResponse.data.is_premium;
         setPlanType(userResponse.data.plan_type || null);
+        setPremiumExpiresAt(userResponse.data.premium_expires_at || loggedUser?.premium_expires_at || null);
       } catch (err) {
         console.error('Error fetching user details:', err);
       }
@@ -178,14 +186,20 @@ const HomeScreen = ({ navigation, route }) => {
 
   const handleChangePhoto = async () => {
     try {
-      // Request permission first
       const { status } = await ImagePicker.requestMediaLibraryPermissionsAsync();
       if (status !== 'granted') {
-        Alert.alert('Permissão negada', 'Precisamos de acesso à galeria para trocar a foto.');
+        setModalData({
+          type: 'warning',
+          title: t('warning'),
+          message: 'Precisamos de acesso à galeria para trocar a foto.',
+          confirmButtonText: t('ok'),
+          onConfirm: () => setModalVisible(false),
+          onCancel: () => setModalVisible(false),
+        });
+        setModalVisible(true);
         return;
       }
 
-      // Launch image picker
       const result = await ImagePicker.launchImageLibraryAsync({
         mediaTypes: ImagePicker.MediaTypeOptions.Images,
         allowsEditing: true,
@@ -196,13 +210,20 @@ const HomeScreen = ({ navigation, route }) => {
 
       if (!result.canceled) {
         const selectedImage = result.assets[0];
-        // Set as data URI (base64)
         const base64Uri = `data:image/jpeg;base64,${selectedImage.base64}`;
         setAvatarUri(base64Uri);
       }
     } catch (error) {
       console.error('Error picking image:', error);
-      Alert.alert('Erro', 'Não foi possível selecionar a foto.');
+      setModalData({
+        type: 'error',
+        title: t('error'),
+        message: 'Não foi possível selecionar a foto.',
+        confirmButtonText: t('ok'),
+        onConfirm: () => setModalVisible(false),
+        onCancel: () => setModalVisible(false),
+      });
+      setModalVisible(true);
     }
   };
 
@@ -215,27 +236,32 @@ const HomeScreen = ({ navigation, route }) => {
         email: profileForm.email,
         phone: profileForm.phone,
       };
-      
-      // Include avatar if it's been changed
+
       if (avatarUri) {
         updateData.avatar = avatarUri;
       }
 
       await axios.put(`${API_BASE_URL}/user/${userId}`, updateData);
       setStatus((prev) => ({ ...prev, user_name: profileForm.full_name }));
-      
+
       setModalData({
         type: 'success',
-        title: 'Sucesso!',
+        title: t('success'),
         message: 'Suas informações foram salvas com sucesso.',
+        confirmButtonText: t('ok'),
+        onConfirm: () => setModalVisible(false),
+        onCancel: () => setModalVisible(false),
       });
       setModalVisible(true);
     } catch (error) {
       console.error('Error saving profile:', error);
       setModalData({
         type: 'error',
-        title: 'Erro',
+        title: t('error'),
         message: 'Não foi possível salvar suas informações agora.',
+        confirmButtonText: t('ok'),
+        onConfirm: () => setModalVisible(false),
+        onCancel: () => setModalVisible(false),
       });
       setModalVisible(true);
     } finally {
@@ -244,16 +270,19 @@ const HomeScreen = ({ navigation, route }) => {
   };
 
   const handleLogout = () => {
-    Alert.alert('Sair da conta', 'Tem certeza que deseja sair?', [
-      { text: 'Cancelar', style: 'cancel' },
-      {
-        text: 'Sair',
-        style: 'destructive',
-        onPress: () => {
-          navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
-        }
-      }
-    ]);
+    setModalData({
+      type: 'confirm',
+      title: t('logout'),
+      message: t('home_logout_confirm'),
+      confirmButtonText: t('logout'),
+      cancelButtonText: t('cancel'),
+      onConfirm: () => {
+        setModalVisible(false);
+        navigation.reset({ index: 0, routes: [{ name: 'Login' }] });
+      },
+      onCancel: () => setModalVisible(false),
+    });
+    setModalVisible(true);
   };
 
   const markAllAsRead = async () => {
@@ -291,6 +320,7 @@ const HomeScreen = ({ navigation, route }) => {
         onLogout={handleLogout}
         isPremium={status.is_premium}
         planType={planType}
+        premiumExpiresAt={premiumExpiresAt}
         vehicle={vehicle}
         navigation={navigation}
         loggedUser={loggedUser}
@@ -338,7 +368,10 @@ const HomeScreen = ({ navigation, route }) => {
         type={modalData.type}
         title={modalData.title}
         message={modalData.message}
-        onClose={() => setModalVisible(false)}
+        confirmButtonText={modalData.confirmButtonText}
+        cancelButtonText={modalData.cancelButtonText}
+        onConfirm={modalData.onConfirm}
+        onCancel={modalData.onCancel}
       />
     </View>
   );

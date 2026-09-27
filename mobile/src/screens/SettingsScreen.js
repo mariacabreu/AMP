@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { View, Text, StyleSheet, ScrollView, Platform, Alert } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, Platform } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import axios from 'axios';
 import { useFocusEffect } from '@react-navigation/native';
@@ -11,6 +11,8 @@ import MenuItem from '../components/Settings/MenuItem';
 import DeleteAccountModal from '../components/Settings/DeleteAccountModal';
 import NotificationService from '../utils/NotificationService';
 import PrimaryButton from '../components/Common/PrimaryButton';
+import AMPAlertModal from '../components/Common/AMPAlertModal';
+import { useLanguage } from '../contexts/LanguageContext';
 
 const DEFAULT_PREFS = {
     notifications_enabled: true,
@@ -28,6 +30,7 @@ const DEFAULT_PREFS = {
 };
 
 const SettingsScreen = ({ navigation, route }) => {
+    const { t } = useLanguage();
     const loggedUser = route.params?.user;
 
     const [notificationsDisabled, setNotificationsDisabled] = useState(false);
@@ -40,6 +43,17 @@ const SettingsScreen = ({ navigation, route }) => {
     const [savingPrefs, setSavingPrefs] = useState(false);
     const [loadingPrefs, setLoadingPrefs] = useState(false);
     const [regeneratingAi, setRegeneratingAi] = useState(false);
+
+    const [modalVisible, setModalVisible] = useState(false);
+    const [modalData, setModalData] = useState({
+        type: 'info',
+        title: '',
+        message: '',
+        confirmButtonText: 'Ok',
+        cancelButtonText: 'Cancelar',
+        onConfirm: () => setModalVisible(false),
+        onCancel: () => setModalVisible(false),
+    });
 
     const [notifications, setNotifications] = useState([]);
     const [notificationCount, setNotificationCount] = useState(0);
@@ -137,7 +151,15 @@ const SettingsScreen = ({ navigation, route }) => {
             await NotificationService.savePreferences(newPrefs);
         } catch (error) {
             console.error('Erro ao salvar preferências:', error);
-            Alert.alert('Erro', 'Não foi possível salvar preferências agora. Tente novamente.');
+            setModalData({
+                type: 'error',
+                title: t('error'),
+                message: 'Não foi possível salvar preferências agora. Tente novamente.',
+                confirmButtonText: t('ok'),
+                onConfirm: () => setModalVisible(false),
+                onCancel: () => setModalVisible(false),
+            });
+            setModalVisible(true);
         } finally {
             setSavingPrefs(false);
         }
@@ -157,10 +179,26 @@ const SettingsScreen = ({ navigation, route }) => {
         setRegeneratingAi(true);
         try {
             await NotificationService.regeneratePremiumInsights();
-            Alert.alert('Sucesso', 'Novos insights Premium gerados com sucesso!');
+            setModalData({
+                type: 'success',
+                title: t('success'),
+                message: 'Novos insights Premium gerados com sucesso!',
+                confirmButtonText: t('ok'),
+                onConfirm: () => setModalVisible(false),
+                onCancel: () => setModalVisible(false),
+            });
+            setModalVisible(true);
         } catch (error) {
             console.error('Erro ao regenerar IA:', error);
-            Alert.alert('Erro', 'Não foi possível gerar novos insights agora.');
+            setModalData({
+                type: 'error',
+                title: t('error'),
+                message: 'Não foi possível gerar novos insights agora.',
+                confirmButtonText: t('ok'),
+                onConfirm: () => setModalVisible(false),
+                onCancel: () => setModalVisible(false),
+            });
+            setModalVisible(true);
         } finally {
             setRegeneratingAi(false);
         }
@@ -208,7 +246,15 @@ const SettingsScreen = ({ navigation, route }) => {
     };
 
     const handleChangePhoto = async () => {
-        Alert.alert('Em breve', 'Seleção de foto ainda não implementada.');
+        setModalData({
+            type: 'info',
+            title: t('info'),
+            message: 'Seleção de foto ainda não implementada.',
+            confirmButtonText: t('ok'),
+            onConfirm: () => setModalVisible(false),
+            onCancel: () => setModalVisible(false),
+        });
+        setModalVisible(true);
     };
 
     const handleSaveProfile = async () => {
@@ -216,10 +262,26 @@ const SettingsScreen = ({ navigation, route }) => {
             setSavingProfile(true);
             const userId = loggedUser?.id || 1;
             await axios.patch(`${API_BASE_URL}/user/${userId}`, profileForm);
-            Alert.alert('Sucesso', 'Perfil atualizado com sucesso!');
+            setModalData({
+                type: 'success',
+                title: t('success'),
+                message: 'Perfil atualizado com sucesso!',
+                confirmButtonText: t('ok'),
+                onConfirm: () => setModalVisible(false),
+                onCancel: () => setModalVisible(false),
+            });
+            setModalVisible(true);
         } catch (error) {
             console.error('Erro ao salvar perfil:', error);
-            Alert.alert('Erro', 'Não foi possível salvar o perfil. Tente novamente.');
+            setModalData({
+                type: 'error',
+                title: t('error'),
+                message: 'Não foi possível salvar o perfil. Tente novamente.',
+                confirmButtonText: t('ok'),
+                onConfirm: () => setModalVisible(false),
+                onCancel: () => setModalVisible(false),
+            });
+            setModalVisible(true);
         } finally {
             setSavingProfile(false);
         }
@@ -230,20 +292,23 @@ const SettingsScreen = ({ navigation, route }) => {
     };
 
     const handleLogout = () => {
-        Alert.alert('Sair', 'Deseja realmente sair da conta?', [
-            { text: 'Cancelar', style: 'cancel' },
-            {
-                text: 'Sair',
-                style: 'destructive',
-                onPress: () => {
-                    try { NotificationService.reset(); } catch {}
-                    navigation.reset({
-                        index: 0,
-                        routes: [{ name: 'Login' }],
-                    });
-                }
-            }
-        ]);
+        setModalData({
+            type: 'confirm',
+            title: t('logout'),
+            message: t('home_logout_confirm'),
+            confirmButtonText: t('logout'),
+            cancelButtonText: t('cancel'),
+            onConfirm: () => {
+                setModalVisible(false);
+                try { NotificationService.reset(); } catch {}
+                navigation.reset({
+                    index: 0,
+                    routes: [{ name: 'Login' }],
+                });
+            },
+            onCancel: () => setModalVisible(false),
+        });
+        setModalVisible(true);
     };
 
     const openDeleteModal = () => setDeleteModalVisible(true);
@@ -255,7 +320,15 @@ const SettingsScreen = ({ navigation, route }) => {
 
     const confirmDeleteAccount = async () => {
         if (!loggedUser?.id) {
-            Alert.alert('Erro', 'Usuário não identificado. Faça login novamente.');
+            setModalData({
+                type: 'error',
+                title: t('error'),
+                message: 'Usuário não identificado. Faça login novamente.',
+                confirmButtonText: t('ok'),
+                onConfirm: () => setModalVisible(false),
+                onCancel: () => setModalVisible(false),
+            });
+            setModalVisible(true);
             return;
         }
 
@@ -267,17 +340,40 @@ const SettingsScreen = ({ navigation, route }) => {
             setDeleteModalVisible(false);
             try { NotificationService.reset(); } catch {}
 
-            Alert.alert('Conta excluída', 'Sua conta e todos os dados foram removidos com sucesso.');
-
-            navigation.reset({
-                index: 0,
-                routes: [{ name: 'Login' }],
+            setModalData({
+                type: 'success',
+                title: t('settings_delete_title'),
+                message: t('settings_delete_success'),
+                confirmButtonText: t('ok'),
+                onConfirm: () => {
+                    setModalVisible(false);
+                    navigation.reset({
+                        index: 0,
+                        routes: [{ name: 'Login' }],
+                    });
+                },
+                onCancel: () => {
+                    setModalVisible(false);
+                    navigation.reset({
+                        index: 0,
+                        routes: [{ name: 'Login' }],
+                    });
+                },
             });
+            setModalVisible(true);
         } catch (error) {
             console.error('Erro ao excluir conta:', error);
             console.error('Detalhes do erro:', error.response?.data || error.message);
             setIsDeleting(false);
-            Alert.alert('Erro', 'Não foi possível excluir sua conta agora. Tente novamente mais tarde.');
+            setModalData({
+                type: 'error',
+                title: t('error'),
+                message: t('settings_delete_error'),
+                confirmButtonText: t('ok'),
+                onConfirm: () => setModalVisible(false),
+                onCancel: () => setModalVisible(false),
+            });
+            setModalVisible(true);
         }
     };
 
@@ -307,97 +403,97 @@ const SettingsScreen = ({ navigation, route }) => {
                 contentContainerStyle={styles.scrollContent}
                 showsVerticalScrollIndicator={true}
             >
-                <Text style={styles.screenTitle}>CONFIGURAÇÕES</Text>
+                <Text style={styles.screenTitle}>{t('settings_title')}</Text>
 
-                <SectionCard title="Notificações">
+                <SectionCard title={t('settings_notif_section')}>
                     <MenuItem
                         icon={<MaterialCommunityIcons name="bell-off-outline" size={20} color="#2D2D2D" />}
-                        label="Desativar Todas as Notificações"
+                        label={t('settings_notif_disable_all')}
                         switchValue={notificationsDisabled}
                         onSwitchChange={(val) => toggleNotificationsEnabled(!val)}
                     />
                     <MenuItem
                         icon={<MaterialCommunityIcons name="wrench-outline" size={20} color="#2D2D2D" />}
-                        label="Lembretes de Manutenção"
+                        label={t('settings_notif_maintenance')}
                         switchValue={prefs.notif_maintenance}
                         onSwitchChange={() => toggleNotif('notif_maintenance')}
                         disabled={notificationsDisabled || savingPrefs}
                     />
                     <MenuItem
                         icon={<MaterialCommunityIcons name="car-connected" size={20} color="#2D2D2D" />}
-                        label="Alertas OBD-II"
+                        label={t('settings_notif_obd')}
                         switchValue={prefs.notif_obd}
                         onSwitchChange={() => toggleNotif('notif_obd')}
                         disabled={notificationsDisabled || savingPrefs}
                     />
                     <MenuItem
                         icon={<MaterialCommunityIcons name="gas-station-outline" size={20} color="#2D2D2D" />}
-                        label="Dicas de Combustível"
+                        label={t('settings_notif_fuel')}
                         switchValue={prefs.notif_fuel}
                         onSwitchChange={() => toggleNotif('notif_fuel')}
                         disabled={notificationsDisabled || savingPrefs}
                     />
                     <MenuItem
                         icon={<MaterialCommunityIcons name="lightbulb-on-outline" size={20} color="#2D2D2D" />}
-                        label="Dicas e Sugestões"
+                        label={t('settings_notif_tips')}
                         switchValue={prefs.notif_tips}
                         onSwitchChange={() => toggleNotif('notif_tips')}
                         disabled={notificationsDisabled || savingPrefs}
                     />
                     <MenuItem
                         icon={<MaterialCommunityIcons name="trophy-outline" size={20} color="#2D2D2D" />}
-                        label="Marco e Conquistas"
+                        label={t('settings_notif_milestones')}
                         switchValue={prefs.notif_milestones}
                         onSwitchChange={() => toggleNotif('notif_milestones')}
                         disabled={notificationsDisabled || savingPrefs}
                     />
                     <MenuItem
                         icon={<MaterialCommunityIcons name="car-cog" size={20} color="#2D2D2D" />}
-                        label="Lembretes Programáveis"
+                        label={t('settings_notif_reminders')}
                         disabled={notificationsDisabled}
                         onPress={() => navigation.navigate('Reminders', { user: loggedUser })}
                     />
                     <MenuItem
                         icon={<MaterialCommunityIcons name="cash-multiple" size={20} color="#2D2D2D" />}
-                        label="Frequência dos Lembretes"
+                        label={t('settings_notif_frequency')}
                         disabled={notificationsDisabled}
                         onPress={() => navigation.navigate('ReminderFrequency', { user: loggedUser })}
                     />
                 </SectionCard>
 
                 {isPremium && (
-                    <SectionCard title="Notificações Premium IA ✨" headerIcon="star">
+                    <SectionCard title={t('settings_premium_section')} headerIcon="star">
                         <MenuItem
                             icon={<MaterialCommunityIcons name="robot-outline" size={20} color="#B8860B" />}
-                            label="Insights Gerados por IA"
+                            label={t('settings_premium_ai_insights')}
                             switchValue={prefs.premium_ai_insights}
                             onSwitchChange={() => toggleNotif('premium_ai_insights')}
                             disabled={notificationsDisabled || savingPrefs}
                         />
                         <MenuItem
                             icon={<MaterialCommunityIcons name="crystal-ball" size={20} color="#B8860B" />}
-                            label="Alertas Preditivos"
+                            label={t('settings_premium_predictive')}
                             switchValue={prefs.premium_predictive}
                             onSwitchChange={() => toggleNotif('premium_predictive')}
                             disabled={notificationsDisabled || savingPrefs}
                         />
                         <MenuItem
                             icon={<MaterialCommunityIcons name="steering" size={20} color="#B8860B" />}
-                            label="Análise de Direção e Economia"
+                            label={t('settings_premium_driving')}
                             switchValue={prefs.premium_driving_analysis}
                             onSwitchChange={() => toggleNotif('premium_driving_analysis')}
                             disabled={notificationsDisabled || savingPrefs}
                         />
                         <MenuItem
                             icon={<MaterialCommunityIcons name="weather-sunny" size={20} color="#B8860B" />}
-                            label="Recomendações Sazonais"
+                            label={t('settings_premium_seasonal')}
                             switchValue={prefs.premium_seasonal}
                             onSwitchChange={() => toggleNotif('premium_seasonal')}
                             disabled={notificationsDisabled || savingPrefs}
                         />
                         <MenuItem
                             icon={<MaterialCommunityIcons name="timer-cog-outline" size={20} color="#B8860B" />}
-                            label="Frequência Inteligente (2x mais rápida)"
+                            label={t('settings_premium_smart_freq')}
                             switchValue={prefs.premium_smart_frequency}
                             onSwitchChange={() => toggleNotif('premium_smart_frequency')}
                             disabled={notificationsDisabled || savingPrefs}
@@ -405,7 +501,7 @@ const SettingsScreen = ({ navigation, route }) => {
 
                         <View style={{ paddingHorizontal: 20, paddingVertical: 15 }}>
                             <PrimaryButton
-                                label="Gerar Novos Insights IA Agora"
+                                label={t('settings_premium_regenerate')}
                                 onPress={handleRegenerateAI}
                                 loading={regeneratingAi}
                                 disabled={notificationsDisabled || loadingPrefs}
@@ -415,43 +511,43 @@ const SettingsScreen = ({ navigation, route }) => {
                     </SectionCard>
                 )}
 
-                <SectionCard title="Preferências">
+                <SectionCard title={t('settings_pref_section')}>
                     <MenuItem
                         icon={<MaterialCommunityIcons name="fingerprint" size={20} color="#2D2D2D" />}
-                        label="Ativar/Desativar Biometria"
+                        label={t('settings_pref_biometry')}
                         switchValue={biometryEnabled}
                         onSwitchChange={setBiometryEnabled}
                     />
                 </SectionCard>
 
-                <SectionCard title="Ajuda e Suporte" headerIcon="info">
+                <SectionCard title={t('settings_help_section')} headerIcon="info">
                     <MenuItem
                         icon={<MaterialCommunityIcons name="help-circle-outline" size={20} color="#2D2D2D" />}
-                        label="FAQ"
+                        label={t('settings_help_faq')}
                         onPress={() => navigation.navigate('FAQ', { user: loggedUser })}
                     />
                     <MenuItem
                         icon={<MaterialCommunityIcons name="translate" size={20} color="#2D2D2D" />}
-                        label="Idioma"
+                        label={t('settings_help_language')}
                         onPress={() => navigation.navigate('LanguageSelection', { user: loggedUser })}
                     />
                 </SectionCard>
 
-                <SectionCard title="Privacidade e Segurança" headerIcon="lock">
+                <SectionCard title={t('settings_privacy_section')} headerIcon="lock">
                     <MenuItem
                         icon={<MaterialCommunityIcons name="map-marker-outline" size={20} color="#2D2D2D" />}
-                        label="Permitir Localização"
+                        label={t('settings_privacy_location')}
                         switchValue={locationEnabled}
                         onSwitchChange={setLocationEnabled}
                     />
                     <MenuItem
                         icon={<MaterialCommunityIcons name="file-document-outline" size={20} color="#2D2D2D" />}
-                        label="Política de Termos e Condições"
+                        label={t('settings_privacy_terms')}
                         onPress={() => navigation.navigate('TermsOfService', { user: loggedUser })}
                     />
                     <MenuItem
                         icon={<MaterialCommunityIcons name="trash-can-outline" size={20} color="#FF4444" />}
-                        label="Apagar Conta/Apagar Dados"
+                        label={t('settings_privacy_delete')}
                         danger
                         onPress={openDeleteModal}
                     />
@@ -467,6 +563,17 @@ const SettingsScreen = ({ navigation, route }) => {
                 isDeleting={isDeleting}
                 onCancel={cancelDelete}
                 onConfirm={confirmDeleteAccount}
+            />
+
+            <AMPAlertModal
+                visible={modalVisible}
+                type={modalData.type}
+                title={modalData.title}
+                message={modalData.message}
+                confirmButtonText={modalData.confirmButtonText}
+                cancelButtonText={modalData.cancelButtonText}
+                onConfirm={modalData.onConfirm}
+                onCancel={modalData.onCancel}
             />
         </View>
     );

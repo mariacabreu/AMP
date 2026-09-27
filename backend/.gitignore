@@ -40,3 +40,5 @@ wheels/
 # Logs
 *.log
 
+backend/.env
+amp_db.db

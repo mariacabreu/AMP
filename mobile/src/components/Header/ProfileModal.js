@@ -2,6 +2,7 @@ import React from 'react';
 import { View, Text, Image, StyleSheet, TouchableOpacity, ScrollView, Modal, TextInput, Pressable, Platform } from 'react-native';
 import { Ionicons, FontAwesome5, MaterialCommunityIcons } from '@expo/vector-icons';
 import { getPlanInfo, canAddVehicle, getVehicleLimitLabel } from '../../utils/planLimits';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 const ProfileModal = ({
   visible,
@@ -15,11 +16,29 @@ const ProfileModal = ({
   onLogout,
   isPremium = false,
   planType,
-  vehicle = null, // Single vehicle instead of list
+  premiumExpiresAt,
+  vehicle = null,
   navigation,
   loggedUser
 }) => {
+  const { t } = useLanguage();
   const planInfo = getPlanInfo(planType);
+
+  const formatDateBr = (iso) => {
+    if (!iso) return null;
+    try {
+      const dt = new Date(iso);
+      if (isNaN(dt.getTime())) return null;
+      const d = String(dt.getDate()).padStart(2, '0');
+      const m = String(dt.getMonth() + 1).padStart(2, '0');
+      const y = dt.getFullYear();
+      return `${d}/${m}/${y}`;
+    } catch {
+      return null;
+    }
+  };
+
+  const expiresBr = formatDateBr(premiumExpiresAt || loggedUser?.premium_expires_at);
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -28,14 +47,14 @@ const ProfileModal = ({
           <View style={styles.modalHandle} />
 
           <View style={styles.modalHeaderRow}>
-            <Text style={styles.modalTitle}>Meu perfil</Text>
+            <Text style={styles.modalTitle}>{t('header_profile_title')}</Text>
             <TouchableOpacity onPress={onClose}>
               <Ionicons name="close" size={26} color="#000000" />
             </TouchableOpacity>
           </View>
 
           <View style={styles.planBadgeWrap}>
-            <TouchableOpacity 
+            <TouchableOpacity
               style={[styles.planBadge, isPremium ? styles.planBadgePremium : styles.planBadgeFree]}
               onPress={() => {
                 onClose();
@@ -50,9 +69,12 @@ const ProfileModal = ({
                 style={styles.planBadgeIcon}
               />
               <Text style={[styles.planBadgeText, isPremium ? styles.planBadgeTextPremium : styles.planBadgeTextFree]}>
-                {planInfo.label.toUpperCase()}
+                {(isPremium ? t('header_plan_premium') : t('header_plan_free')).toUpperCase()}
               </Text>
             </TouchableOpacity>
+            {isPremium && expiresBr ? (
+              <Text style={styles.expiresText}>Válido até {expiresBr}</Text>
+            ) : null}
           </View>
 
           <ScrollView showsVerticalScrollIndicator={false}>
@@ -66,7 +88,7 @@ const ProfileModal = ({
               </View>
               <TouchableOpacity style={styles.changePhotoButton} onPress={onChangePhoto}>
                 <Ionicons name="camera-outline" size={16} color="#000000" />
-                <Text style={styles.changePhotoText}>Alterar foto</Text>
+                <Text style={styles.changePhotoText}>{t('home_profile_photo')}</Text>
               </TouchableOpacity>
             </View>
 
@@ -92,12 +114,12 @@ const ProfileModal = ({
                 </View>
               ) : (
                 <Text style={styles.noVehicleText}>
-                  Nenhum veículo cadastrado
+                  {t('header_vehicle_none')}
                 </Text>
               )}
             </View>
 
-            <Text style={styles.inputLabel}>Nome completo</Text>
+            <Text style={styles.inputLabel}>{t('header_profile_name')}</Text>
             <TextInput
               style={styles.input}
               value={profileForm.full_name}
@@ -105,7 +127,7 @@ const ProfileModal = ({
               placeholder="Seu nome completo"
             />
 
-            <Text style={styles.inputLabel}>E-mail</Text>
+            <Text style={styles.inputLabel}>{t('header_profile_email')}</Text>
             <TextInput
               style={styles.input}
               value={profileForm.email}
@@ -115,7 +137,7 @@ const ProfileModal = ({
               autoCapitalize="none"
             />
 
-            <Text style={styles.inputLabel}>Telefone</Text>
+            <Text style={styles.inputLabel}>{t('header_profile_phone')}</Text>
             <TextInput
               style={styles.input}
               value={profileForm.phone}
@@ -130,13 +152,13 @@ const ProfileModal = ({
               disabled={saving}
             >
               <Text style={styles.saveButtonText}>
-                {saving ? 'Salvando...' : 'Salvar alterações'}
+                {saving ? t('home_profile_saving') : t('home_profile_save')}
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.logoutButton} onPress={onLogout}>
               <Ionicons name="log-out-outline" size={18} color="#D32F2F" />
-              <Text style={styles.logoutButtonText}>Sair da conta</Text>
+              <Text style={styles.logoutButtonText}>{t('header_logout_cta')}</Text>
             </TouchableOpacity>
           </ScrollView>
         </Pressable>
@@ -223,6 +245,12 @@ const styles = StyleSheet.create({
   },
   planBadgeTextFree: {
     color: '#666'
+  },
+  expiresText: {
+    marginTop: 7,
+    fontSize: 12,
+    fontWeight: '600',
+    color: '#555',
   },
   avatarSection: {
     alignItems: 'center',

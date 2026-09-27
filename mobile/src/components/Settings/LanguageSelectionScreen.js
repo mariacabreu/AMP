@@ -32,7 +32,7 @@ const LanguageSelectionScreen = ({ navigation, route }) => {
             style={styles.headerLogo}
             resizeMode="contain"
           />
-          <Text style={styles.headerTitle}>IDIOMA</Text>
+          <Text style={styles.headerTitle}>{t('language_screen_header')}</Text>
         </View>
       </View>
 

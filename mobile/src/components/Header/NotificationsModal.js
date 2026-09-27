@@ -9,6 +9,7 @@ import {
   Pressable
 } from 'react-native';
 import { Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 const PRIORITY_BG = {
   critical: '#FFEBEE',
@@ -57,6 +58,7 @@ const NotificationsModal = ({
   onMarkAllAsRead,
   isPremium = false
 }) => {
+  const { t } = useLanguage();
   const effectiveUnreadCount =
     typeof unreadCount === 'number' && !Number.isNaN(unreadCount)
       ? unreadCount
@@ -97,7 +99,7 @@ const NotificationsModal = ({
           <View style={styles.modalHeaderRow}>
             <View style={styles.modalTitleRow}>
               <Ionicons name="notifications" size={22} color="#2C2C2C" />
-              <Text style={styles.modalTitle}>Notificações</Text>
+              <Text style={styles.modalTitle}>{t('header_notif_title')}</Text>
               {effectiveUnreadCount > 0 && (
                 <View style={styles.headerBadge}>
                   <Text style={styles.headerBadgeText}>{effectiveUnreadCount}</Text>
@@ -117,7 +119,7 @@ const NotificationsModal = ({
               activeOpacity={0.7}
             >
               <Ionicons name="checkmark-done-outline" size={16} color="#2C2C2C" />
-              <Text style={styles.markAllButtonText}>Marcar todas como lidas</Text>
+              <Text style={styles.markAllButtonText}>{t('header_notif_mark_all')}</Text>
             </TouchableOpacity>
           )}
 
@@ -126,7 +128,7 @@ const NotificationsModal = ({
               <View style={styles.emptyNotificationsContainer}>
                 <Ionicons name="notifications-off-outline" size={48} color="#CCCCCC" />
                 <Text style={styles.emptyNotificationsText}>
-                  Nenhuma notificação por aqui.
+                  {t('header_notif_empty')}
                 </Text>
                 {!isPremium && (
                   <Text style={styles.emptySubText}>

@@ -1,15 +1,102 @@
-import React, { useState } from 'react';
-import { View, Text, Image, StyleSheet, TouchableOpacity, ScrollView, Platform, Modal } from 'react-native';
+import React, { useState, useEffect, useRef } from 'react';
+import { View, Text, Image, StyleSheet, TouchableOpacity, ScrollView, Platform, Modal, ActivityIndicator, Clipboard, Share } from 'react-native';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import axios from 'axios';
 import API_BASE_URL from '../../api';
 import Header from '../Header/Header';
 import AMPAlertModal from '../Common/AMPAlertModal';
 
+const _extractBackendError = (error) => {
+  const status = error?.response?.status;
+  const resp = error?.response?.data || {};
+  const msg = resp?.error || resp?.message || error?.message || '';
+  const hint = resp?.error_hint || '';
+  const detail = resp?.error_detail || '';
+  const allCauses = Array.isArray(resp?.error_all_causes) ? resp.error_all_causes : [];
+  const errorType = resp?.error_type || '';
+
+  const typeLabel = {
+    card_error: 'ERRO DE CARTÃO',
+    field_error: 'DADOS INVÁLIDOS NO FORMULÁRIO',
+    notification_error: 'AVISO DE URL DE WEBHOOK',
+  }[errorType] || '';
+
+  const _buildHintBlock = (hintText) => {
+    if (!hintText) return '';
+    const lower = String(hintText).trimStart().slice(0, 30).toLowerCase();
+    if (lower.startsWith('sobre') || lower.startsWith('como proceder') || lower.startsWith('dica')) {
+      return '\n---\n' + hintText;
+    }
+    return '\n---\nDica: ' + hintText;
+  };
+
+  if (status === 404 || error?.code === 'ERR_NETWORK' || error?.code === 'ECONNABORTED' ||
+      (msg && (msg.includes('Network Error') || msg.includes('timeout') || msg.includes('refused')))) {
+    return (
+      'Não foi possível conectar ao servidor AMP.\n\n' +
+      'Possíveis causas:\n' +
+      '  • O backend não está rodando em http://127.0.0.1:5000\n' +
+      '  • Você está offline\n\n' +
+      'Como resolver:\n' +
+      '  Abra um terminal em /backend e execute:\n' +
+      '  python run.py'
+    );
+  }
+
+  const pieces = [];
+  if (typeLabel) pieces.push(`⚠️  ${typeLabel} ⚠️\n`);
+  if (msg) pieces.push(msg);
+
+  if (detail && detail !== msg) {
+    pieces.push('\n---\nDetalhe: ' + detail);
+  }
+
+  if (allCauses.length) {
+    const uniqCauses = allCauses
+      .map((c) => String(c).trim())
+      .filter((c, i, arr) => c && arr.indexOf(c) === i)
+      .filter((c) => msg ? c.toLowerCase() !== msg.toLowerCase() : true)
+      .filter((c) => detail ? c.toLowerCase() !== detail.toLowerCase() : true);
+    if (uniqCauses.length) {
+      pieces.push(
+        '\n---\nMotivo(s) exato(s) do Mercado Pago:\n' +
+        uniqCauses.slice(0, 6).map((c, i) => `  ${i + 1}. ${c}`).join('\n')
+      );
+    }
+  }
+
+  const hintBlock = _buildHintBlock(hint);
+  if (hintBlock) pieces.push(hintBlock);
+
+  if (status === 402 && !errorType && !hint) {
+    pieces.push(
+      '\n---\n(O pagamento foi rejeitado pelo Mercado Pago. ' +
+      'Tente novamente com outros dados ou outra forma de pagamento.)'
+    );
+  }
+  return pieces.join('\n') || 'Verifique sua conexão e tente novamente.';
+};
+
 const QRCodeScreen = ({ navigation, route }) => {
   const loggedUser = route.params?.user || { id: 1, full_name: 'Demo User', email: 'demo@amp.com' };
   const planType = route.params?.planType || 'mensal';
+  const pixUrl = route.params?.pixUrl || '';
+  const subscriptionId = route.params?.subscriptionId || null;
+  const sandboxFallback = route.params?.sandboxFallback || false;
+  const fromCardPayment = route.params?.fromCardPayment || false;
+
+  useEffect(() => {
+    if (fromCardPayment && subscriptionId) {
+      startPolling();
+    }
+  }, []);
+
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [loadingConfirm, setLoadingConfirm] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [polling, setPolling] = useState(false);
+  const pollTimerRef = useRef(null);
+  const pollTimeoutRef = useRef(null);
   const [alertModalVisible, setAlertModalVisible] = useState(false);
   const [alertModalData, setAlertModalData] = useState({
     type: 'success',
@@ -19,37 +106,186 @@ const QRCodeScreen = ({ navigation, route }) => {
     onConfirm: () => setAlertModalVisible(false),
   });
 
-  const handleCopyCode = () => {
-    setShowPaymentModal(true);
+  const showAlert = (type, title, message, onConfirm) => {
+    setAlertModalData({
+      type, title, message,
+      confirmButtonText: 'Ok',
+      onConfirm: onConfirm || (() => setAlertModalVisible(false)),
+    });
+    setAlertModalVisible(true);
+  };
+
+  const clearTimers = () => {
+    if (pollTimerRef.current) { clearInterval(pollTimerRef.current); pollTimerRef.current = null; }
+    if (pollTimeoutRef.current) { clearTimeout(pollTimeoutRef.current); pollTimeoutRef.current = null; }
+  };
+
+  useEffect(() => () => clearTimers(), []);
+
+  const startPolling = () => {
+    if (!subscriptionId || polling) return;
+    setPolling(true);
+    pollTimerRef.current = setInterval(async () => {
+      try {
+        const res = await axios.get(`${API_BASE_URL}/payment/status/${subscriptionId}?sync=true`, { timeout: 10000 });
+        const status = (res.data?.subscription?.status || '').toLowerCase();
+        const user = res.data?.user || {};
+        if (status === 'authorized' || status === 'approved') {
+          clearTimers();
+          setPolling(false);
+          showAlert(
+            'success', 'Pagamento Aprovado! 🎉',
+            `Seu plano foi ativado com sucesso.\n\nAproveite todos os benefícios Premium do AMP!`,
+            () => { setAlertModalVisible(false); navigation.navigate('Home', { user }); }
+          );
+        }
+      } catch (e) {
+        console.error('Polling erro:', e?.message);
+      }
+    }, 3000);
+    pollTimeoutRef.current = setTimeout(() => {
+      clearTimers();
+      setPolling(false);
+    }, 180000);
+  };
+
+  const handleCopyPix = async () => {
+    if (!pixUrl) {
+      setShowPaymentModal(true);
+      return;
+    }
+    try {
+      if (Platform.OS === 'web' && navigator?.clipboard?.writeText) {
+        await navigator.clipboard.writeText(pixUrl);
+      } else if (Clipboard?.setString) {
+        await Clipboard.setString(pixUrl);
+      } else {
+        throw new Error('Clipboard indisponível');
+      }
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2500);
+      showAlert(
+        'success',
+        'Chave PIX copiada! ✅',
+        'A chave PIX (copia e cola) foi copiada para a área de transferência.\n\nAbra o app do seu banco, escolha "PIX Copia e Cola" e cole o conteúdo.\n\nApós pagar, toque em "Já concluí o pagamento".'
+      );
+    } catch (e) {
+      console.error('Erro ao copiar PIX:', e);
+      showAlert(
+        'error',
+        'Ops! Não foi possível copiar',
+        'Verifique as permissões do aplicativo ou tente copiar manualmente.\n\nVocê também pode tocar em "Já concluí o pagamento" após efetuar a transferência PIX.'
+      );
+    }
+  };
+
+  const handleSharePix = async () => {
+    if (!pixUrl) {
+      showAlert(
+        'info',
+        'Link de pagamento não disponível',
+        'O link do Mercado Pago não foi gerado. Você pode simular o pagamento para ativar o plano em modo demo.',
+        () => setAlertModalVisible(false)
+      );
+      return;
+    }
+    try {
+      if (Share?.share) {
+        await Share.share({
+          title: 'PIX Copia e Cola - AMP Premium',
+          message: `Pague o AMP Premium via PIX Copia e Cola:\n\n${pixUrl}\n\nDepois toque em "Já concluí o pagamento".`,
+        });
+      } else {
+        showAlert('info', 'Compartilhamento indisponível', 'Use o botão "Copiar Chave PIX" para copiar o código.');
+      }
+    } catch (e) {}
+  };
+
+  const activateFallback = async () => {
+    try {
+      let respData;
+      try {
+        const res = await axios.post(`${API_BASE_URL}/payment/activate-fallback/${subscriptionId}`, {}, { timeout: 15000 });
+        respData = res.data || {};
+      } catch (err) {
+        const errResp = err?.response?.data || {};
+        if (err?.response?.status === 202 || errResp?.ok === true) {
+          respData = errResp;
+        } else {
+          throw err;
+        }
+      }
+
+      if (respData?.activated && respData?.user?.is_premium) {
+        const user = respData.user;
+        showAlert(
+          'success', 'Pagamento Aprovado! 🎉',
+          (respData.status === 'authorized' ? 'Plano ativado em modo demo.\n\n' : 'Plano ativado com sucesso.\n\n') +
+          (user.premium_expires_at ? `Expira em: ${String(user.premium_expires_at).slice(0,10).split('-').reverse().join('/')}\n\n` : '') +
+          `Aproveite todos os benefícios Premium do AMP!`,
+          () => { setAlertModalVisible(false); navigation.navigate('Home', { user }); }
+        );
+        return;
+      }
+
+      if (respData?.ok === false && respData?.status && ['rejected', 'cancelled', 'canceled'].includes(respData.status)) {
+        showAlert(
+          'error', 'Pagamento Não Aprovado',
+          (respData.error || 'O pagamento não foi aprovado pelo Mercado Pago.') +
+          '\n\nTente novamente com outro cartão ou outra forma de pagamento.',
+          () => setAlertModalVisible(false)
+        );
+        return;
+      }
+
+      try {
+        const status = await axios.get(`${API_BASE_URL}/payment/status/${subscriptionId}?sync=true`, { timeout: 10000 });
+        const user = status.data?.user || {};
+        const sub = status.data?.subscription || {};
+        const s = (sub.status || '').toLowerCase();
+        if (user.is_premium || s === 'approved' || s === 'authorized') {
+          showAlert(
+            'success', 'Pagamento Aprovado! 🎉',
+            `Plano ativado com sucesso.\n\n${user.premium_expires_at ? `Expira em: ${String(user.premium_expires_at).slice(0,10).split('-').reverse().join('/')}\n\n` : ''}Aproveite todos os benefícios Premium do AMP!`,
+            () => { setAlertModalVisible(false); navigation.navigate('Home', { user }); }
+          );
+          return;
+        }
+      } catch (e) {
+        console.error('Erro ao consultar status após fallback:', e);
+      }
+
+      showAlert(
+        'info',
+        'Pagamento ainda em processamento',
+        (respData?.message ||
+          'Seu pagamento foi recebido, mas ainda está em processamento no Mercado Pago.\n\n' +
+          'PIX costuma ser aprovado em segundos; cartão pode levar até 2 minutos.\n\n' +
+          'Toque novamente em "Já concluí o pagamento" daqui a pouco.'),
+        () => setAlertModalVisible(false)
+      );
+    } catch (err) {
+      console.error('Fallback erro:', err);
+      showAlert('error', 'Ops!', _extractBackendError(err), () => setAlertModalVisible(false));
+    }
   };
 
   const handlePaymentConfirm = async () => {
     setShowPaymentModal(false);
+    setLoadingConfirm(true);
     try {
-      const response = await axios.post(`${API_BASE_URL}/user/set-plan/${loggedUser.id}`, { plan_type: planType });
-      setAlertModalData({
-        type: 'success',
-        title: 'Sucesso!',
-        message: `Plano ${planType} ativado com sucesso!`,
-        confirmButtonText: 'Ok',
-        onConfirm: () => {
-          setAlertModalVisible(false);
-          navigation.navigate('Home', { 
-            user: response.data.user 
-          });
-        },
-      });
-      setAlertModalVisible(true);
-    } catch (error) {
-      console.error('Erro ao ativar plano:', error);
-      setAlertModalData({
-        type: 'error',
-        title: 'Erro',
-        message: 'Não foi possível ativar o plano. Tente novamente.',
-        confirmButtonText: 'Ok',
-        onConfirm: () => setAlertModalVisible(false),
-      });
-      setAlertModalVisible(true);
+      if ((sandboxFallback || fromCardPayment || !pixUrl) && subscriptionId) {
+        await activateFallback();
+        return;
+      }
+      startPolling();
+      showAlert(
+        'info', 'Aguardando confirmação',
+        'Estamos aguardando a confirmação do pagamento pelo Mercado Pago.\n\nPIX costuma ser aprovado em segundos. Você pode acompanhar aqui.',
+        () => setAlertModalVisible(false)
+      );
+    } finally {
+      setLoadingConfirm(false);
     }
   };
 
@@ -78,17 +314,93 @@ const QRCodeScreen = ({ navigation, route }) => {
           
           <View style={styles.infoBox}>
             <Text style={styles.infoTitle}>Pagar com PIX é Rápido, Fácil e Seguro</Text>
-            <Text style={styles.infoSubtitle}>Escaneie o QR code abaixo e prossiga com o pagamento.</Text>
-            <Text style={styles.infoSubtitle}>Copie e cole o Código pix</Text>
+            <Text style={styles.infoSubtitle}>
+              Escaneie o QR Code no app do seu banco ou copie a chave PIX "Copia e Cola" abaixo.
+            </Text>
           </View>
 
           <View style={styles.qrContainer}>
-            <View style={styles.qrCode} />
+            {pixUrl ? (
+              <View style={styles.qrCodeWrapper}>
+                <View style={styles.qrBorder}>
+                  <Image
+                    source={{
+                      uri: `https://api.qrserver.com/v1/create-qr-code/?size=260x260&data=${encodeURIComponent(pixUrl)}&margin=8&qzone=4`,
+                    }}
+                    style={styles.qrCodeImage}
+                    resizeMode="contain"
+                    onError={(e) => console.error('Erro ao carregar QR Code:', e.nativeEvent.error)}
+                  />
+                </View>
+                <View style={styles.instructionRow}>
+                  <MaterialCommunityIcons name="cellphone-information" size={22} color="#333" />
+                  <Text style={styles.instructionText}>
+                    Abra o app do seu banco → Área PIX → Pagar com QR Code. Aponte a câmera para o código acima.
+                  </Text>
+                </View>
+              </View>
+            ) : (
+              <TouchableOpacity style={styles.checkoutCard} onPress={() => setShowPaymentModal(true)} activeOpacity={0.85}>
+                <MaterialCommunityIcons name="qrcode-scan" size={52} color="#999" />
+                <Text style={[styles.checkoutCardTitle, { color: '#666' }]}>Link indisponível no momento</Text>
+                <Text style={styles.checkoutCardSub}>Toque para simular pagamento em modo demo</Text>
+              </TouchableOpacity>
+            )}
           </View>
 
-          <TouchableOpacity style={styles.copyBtn} onPress={handleCopyCode}>
-            <Text style={styles.copyBtnText}>Copiar código pix</Text>
+          <TouchableOpacity
+            style={[styles.copyBtn, copied && { backgroundColor: '#28A745' }]}
+            onPress={handleCopyPix}
+            activeOpacity={0.8}
+          >
+            <MaterialCommunityIcons name={copied ? 'check-bold' : 'content-copy'} size={22} color="#FFFFFF" style={{ marginRight: 10 }} />
+            <Text style={styles.copyBtnText}>
+              {pixUrl ? (copied ? 'Chave PIX copiada!' : 'Copiar Chave PIX (Copia e Cola)') : 'Simular pagamento (demo)'}
+            </Text>
           </TouchableOpacity>
+
+          {pixUrl ? (
+            <View style={styles.pixCodeBox}>
+              <Text style={styles.pixCodeLabel}>Código PIX Copia e Cola:</Text>
+              <Text style={styles.pixCodeText} numberOfLines={5}>
+                {pixUrl}
+              </Text>
+              <TouchableOpacity
+                style={styles.shareBtn}
+                activeOpacity={0.8}
+                onPress={handleSharePix}
+              >
+                <Ionicons name="share-social-outline" size={18} color="#2C2C2C" style={{ marginRight: 8 }} />
+                <Text style={styles.shareBtnText}>Compartilhar / Enviar por WhatsApp</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          <TouchableOpacity
+            style={[styles.doneBtn, loadingConfirm && { opacity: 0.6 }]}
+            onPress={() => setShowPaymentModal(true)}
+            disabled={loadingConfirm}
+            activeOpacity={0.85}
+          >
+            {loadingConfirm ? (
+              <>
+                <ActivityIndicator size="small" color="#FFF" style={{ marginRight: 10 }} />
+                <Text style={styles.doneBtnText}>Processando...</Text>
+              </>
+            ) : (
+              <>
+                <MaterialCommunityIcons name="check-circle-outline" size={22} color="#FFFFFF" style={{ marginRight: 10 }} />
+                <Text style={styles.doneBtnText}>Já concluí o pagamento</Text>
+              </>
+            )}
+          </TouchableOpacity>
+
+          {polling && (
+            <View style={styles.pollingRow}>
+              <ActivityIndicator size="small" color="#FFCF00" />
+              <Text style={styles.pollingText}>Aguardando confirmação do pagamento...</Text>
+            </View>
+          )}
 
           <View style={styles.footerSpace} />
         </ScrollView>
@@ -104,7 +416,11 @@ const QRCodeScreen = ({ navigation, route }) => {
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <Text style={styles.modalTitle}>Pagamento Concluído?</Text>
-            <Text style={styles.modalText}>Você já concluiu o pagamento via PIX?</Text>
+            <Text style={styles.modalText}>
+              {pixUrl
+                ? 'Você já concluiu o pagamento via PIX no seu banco?\n\nAo confirmar, iremos verificar automaticamente a aprovação junto ao Mercado Pago.'
+                : 'Modo demo ativo. Simular pagamento e ativar Premium?'}
+            </Text>
             <View style={styles.modalButtons}>
               <TouchableOpacity style={[styles.modalButton, styles.cancelButton]} onPress={handlePaymentCancel}>
                 <Text style={styles.cancelButtonText}>Ainda Não</Text>
@@ -156,35 +472,8 @@ const styles = StyleSheet.create({
       }
     })
   },
-  header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingHorizontal: 20,
-    paddingTop: 10,
-    height: 70,
-    backgroundColor: '#fff',
-  },
-  logo: {
-    width: 100,
-    height: 50,
-  },
-  headerIcons: {
-    flexDirection: 'row',
-  },
-  iconButton: {
-    marginLeft: 15,
-  },
-  topIcon: {
-    width: 30,
-    height: 30,
-  },
-  mainContent: {
-    flex: 1,
-  },
-  scrollView: {
-    flex: 1,
-  },
+  mainContent: { flex: 1 },
+  scrollView: { flex: 1 },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: 10,
@@ -198,12 +487,9 @@ const styles = StyleSheet.create({
     marginTop: 10,
     position: 'relative',
     width: '100%',
-    marginBottom: 30,
+    marginBottom: 24,
   },
-  backButton: {
-    position: 'absolute',
-    left: 0,
-  },
+  backButton: { position: 'absolute', left: 0 },
   screenTitle: {
     fontSize: 18,
     fontWeight: '800',
@@ -212,48 +498,177 @@ const styles = StyleSheet.create({
   },
   infoBox: {
     width: '100%',
-    marginBottom: 30,
+    marginBottom: 22,
   },
   infoTitle: {
     fontSize: 16,
     fontWeight: '700',
     color: '#333',
     textAlign: 'center',
-    marginBottom: 10,
+    marginBottom: 8,
   },
   infoSubtitle: {
     fontSize: 14,
     color: '#666',
     textAlign: 'center',
-    marginBottom: 5,
+    marginBottom: 4,
+    lineHeight: 20,
   },
   qrContainer: {
     backgroundColor: '#fff',
-    padding: 20,
+    padding: 24,
     borderRadius: 15,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.2,
+    shadowOpacity: 0.18,
     shadowRadius: 10,
     elevation: 5,
-    marginBottom: 40,
+    marginBottom: 22,
+    borderWidth: 2,
+    borderColor: '#FFCF00',
+    alignItems: 'center',
+    width: '100%',
+    maxWidth: 420,
   },
-  qrCode: {
-    width: 250,
-    height: 250,
+  qrCodeWrapper: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '100%',
+  },
+  qrBorder: {
+    borderWidth: 2,
+    borderColor: '#EEE',
+    borderRadius: 10,
+    padding: 10,
+    backgroundColor: '#FFF',
+    marginBottom: 14,
+  },
+  qrCodeImage: {
+    width: 260,
+    height: 260,
+    backgroundColor: '#FFFFFF',
+    borderRadius: 4,
+  },
+  instructionRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    paddingHorizontal: 6,
+    marginTop: 4,
+  },
+  instructionText: {
+    marginLeft: 10,
+    flex: 1,
+    fontSize: 13,
+    color: '#444',
+    lineHeight: 19,
+  },
+  checkoutCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 20,
+    paddingHorizontal: 16,
+    width: '100%',
+  },
+  checkoutCardTitle: {
+    marginTop: 8,
+    fontSize: 16,
+    fontWeight: '900',
+    color: '#2C2C2C',
+    textAlign: 'center',
+  },
+  checkoutCardSub: {
+    marginTop: 6,
+    fontSize: 12,
+    color: '#666',
+    textAlign: 'center',
+    lineHeight: 17,
   },
   copyBtn: {
-    backgroundColor: '#2C2C2C',
-    borderRadius: 12,
-    width: '80%',
-    height: 55,
+    backgroundColor: '#000',
+    borderRadius: 14,
+    width: '94%',
+    maxWidth: 420,
+    height: 56,
+    flexDirection: 'row',
     justifyContent: 'center',
     alignItems: 'center',
+    marginBottom: 18,
   },
   copyBtnText: {
     color: '#FFFFFF',
-    fontSize: 18,
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  pixCodeBox: {
+    width: '94%',
+    maxWidth: 420,
+    backgroundColor: '#FAFAFA',
+    borderWidth: 1,
+    borderColor: '#EDEDED',
+    borderRadius: 12,
+    padding: 14,
+    marginBottom: 18,
+  },
+  pixCodeLabel: {
+    fontSize: 12,
     fontWeight: '700',
+    color: '#555',
+    marginBottom: 6,
+  },
+  pixCodeText: {
+    fontSize: 12,
+    color: '#222',
+    fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace',
+    lineHeight: 18,
+    letterSpacing: 0.2,
+  },
+  shareBtn: {
+    marginTop: 12,
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFF',
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    paddingVertical: 10,
+    paddingHorizontal: 14,
+    borderRadius: 10,
+  },
+  shareBtnText: {
+    color: '#2C2C2C',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  doneBtn: {
+    backgroundColor: '#2C2C2C',
+    borderRadius: 14,
+    width: '94%',
+    maxWidth: 420,
+    height: 56,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  doneBtnText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '800',
+  },
+  pollingRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    marginTop: 18,
+    gap: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 16,
+    borderRadius: 30,
+    backgroundColor: '#F5F5F5',
+  },
+  pollingText: {
+    fontSize: 13,
+    color: '#555',
+    fontWeight: '600',
   },
   fab: {
     position: 'absolute',
@@ -273,17 +688,14 @@ const styles = StyleSheet.create({
     zIndex: 10,
   },
   fabInner: {
-    width: 40,
-    height: 40,
+    width: 40, height: 40,
     borderRadius: 20,
     borderWidth: 2,
     borderColor: '#FFCF00',
     justifyContent: 'center',
     alignItems: 'center',
   },
-  footerSpace: {
-    height: 20,
-  },
+  footerSpace: { height: 20 },
   modalOverlay: {
     flex: 1,
     justifyContent: 'center',
@@ -291,10 +703,10 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0, 0, 0, 0.5)',
   },
   modalContent: {
-    width: '80%',
+    width: '88%',
     backgroundColor: 'white',
     borderRadius: 20,
-    padding: 30,
+    padding: 28,
     alignItems: 'center',
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 2 },
@@ -303,16 +715,16 @@ const styles = StyleSheet.create({
     elevation: 5,
   },
   modalTitle: {
-    fontSize: 20,
+    fontSize: 19,
     fontWeight: '800',
     color: '#000',
-    marginBottom: 15,
+    marginBottom: 12,
     textAlign: 'center',
   },
   modalText: {
-    fontSize: 16,
+    fontSize: 15,
     color: '#666',
-    marginBottom: 30,
+    marginBottom: 24,
     textAlign: 'center',
     lineHeight: 22,
   },
@@ -324,27 +736,15 @@ const styles = StyleSheet.create({
   modalButton: {
     flex: 1,
     height: 50,
-    borderRadius: 10,
+    borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
     marginHorizontal: 5,
   },
-  cancelButton: {
-    backgroundColor: '#EAEAEA',
-  },
-  confirmButton: {
-    backgroundColor: '#FFCF00',
-  },
-  cancelButtonText: {
-    fontSize: 16,
-    fontWeight: '600',
-    color: '#333',
-  },
-  confirmButtonText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#2C2C2C',
-  },
+  cancelButton: { backgroundColor: '#EAEAEA' },
+  confirmButton: { backgroundColor: '#FFCF00' },
+  cancelButtonText: { fontSize: 15, fontWeight: '600', color: '#333' },
+  confirmButtonText: { fontSize: 15, fontWeight: '700', color: '#2C2C2C' },
 });
 
 export default QRCodeScreen;

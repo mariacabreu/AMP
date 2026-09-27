@@ -4,10 +4,13 @@ process.env.EXPO_NO_TELEMETRY = '1';
 process.env.CI = '1';
 
 const { spawn } = require('child_process');
+const isWin = process.platform === 'win32';
 
 console.log('Starting Expo Web Server...');
-const expoProcess = spawn('npx', ['expo', 'start', '--web', '--port', '3000'], {
+const bin = isWin ? 'npx.cmd' : 'npx';
+const expoProcess = spawn(bin, ['expo', 'start', '--web', '--port', '3000', '--non-interactive'], {
   cwd: __dirname,
+  shell: isWin,
   env: {
     ...process.env,
     EXPO_STATE_DIR: __dirname + '/.expo',

@@ -36,6 +36,7 @@ const Header = ({
   onLogout,
   isPremium = false,
   planType,
+  premiumExpiresAt,
   vehicle = null, // Single vehicle
   showIcons = true,
   style,
@@ -100,6 +101,7 @@ const Header = ({
         onLogout={onLogout}
         isPremium={isPremium}
         planType={planType}
+        premiumExpiresAt={premiumExpiresAt}
         vehicle={vehicle}
         navigation={navigation}
         loggedUser={loggedUser}

@@ -493,9 +493,42 @@ PLAN_VEHICLE_LIMITS = {
     'anual': 1
 }
 
+PLAN_DURATION_DAYS = {
+    'mensal': 30,
+    'trimestral': 90,
+    'anual': 365,
+}
+
 
 def get_vehicle_limit(plan_type):
     return PLAN_VEHICLE_LIMITS.get(plan_type, 1)
+
+
+def _calc_expires_at_iso(plan_type):
+    if plan_type == 'free' or plan_type not in PLAN_DURATION_DAYS:
+        return None
+    from datetime import datetime, timedelta
+    return (datetime.now() + timedelta(days=PLAN_DURATION_DAYS[plan_type])).isoformat(timespec='seconds')
+
+
+def _check_premium_expiration(user):
+    if not user or not user.is_premium or not user.premium_expires_at:
+        return False
+    try:
+        from datetime import datetime
+        expires = datetime.fromisoformat(user.premium_expires_at)
+    except Exception:
+        return False
+    if datetime.now() > expires:
+        user.is_premium = False
+        user.plan_type = 'free'
+        user.premium_expires_at = None
+        try:
+            db.session.commit()
+        except Exception:
+            db.session.rollback()
+        return True
+    return False
 
 
 @user_bp.route('/register', methods=['POST'])
@@ -599,6 +632,8 @@ def get_user_status(user_id):
     user = User.query.get(user_id)
     if not user:
         return jsonify({'error': 'Usuário não encontrado'}), 404
+
+    _check_premium_expiration(user)
 
     vehicles = Vehicle.query.filter_by(user_id=user_id).all()
     vehicle = vehicles[0] if vehicles else None
@@ -905,6 +940,7 @@ def set_user_plan(user_id):
     was_premium = bool(user.is_premium)
     user.plan_type = plan_type
     user.is_premium = plan_type != 'free'
+    user.premium_expires_at = _calc_expires_at_iso(plan_type) if user.is_premium else None
     db.session.commit()
 
     if not was_premium and user.is_premium:

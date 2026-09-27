@@ -1,7 +1,14 @@
 import React from 'react';
+import axios from 'axios';
 import { NavigationContainer } from '@react-navigation/native';
 import { createStackNavigator } from '@react-navigation/stack';
+import API_BASE_URL from './src/api';
 import InitialScreen from './src/screens/InitialScreen';
+
+// GLOBAL: garante que TODO axios no app usa essa URL (resistente a cache Metro)
+axios.defaults.baseURL = API_BASE_URL;
+axios.defaults.timeout = 20000;
+console.log('[App.js] axios.defaults.baseURL definido:', axios.defaults.baseURL);
 import LoginScreen from './src/screens/LoginScreen';
 import RegisterScreen from './src/screens/RegisterScreen';
 import ForgotPasswordScreen from './src/screens/ForgotPasswordScreen';

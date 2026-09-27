@@ -14,6 +14,21 @@ export const PLAN_TYPES = {
   ANNUAL: 'annual'
 };
 
+export const PLAN_PRICES_BRL = {
+  free: { numeric: 0.0, display: '0,00' },
+  mensal: { numeric: 14.90, display: '14,90' },
+  monthly: { numeric: 14.90, display: '14,90' },
+  trimestral: { numeric: 39.90, display: '39,90' },
+  quarterly: { numeric: 39.90, display: '39,90' },
+  anual: { numeric: 129.90, display: '129,90' },
+  annual: { numeric: 129.90, display: '129,90' },
+};
+
+export const getPlanPrice = (planType) => {
+  const key = String(planType || '').trim().toLowerCase();
+  return PLAN_PRICES_BRL[key] || PLAN_PRICES_BRL.free;
+};
+
 // Normaliza variações (case, português/inglês) para uma chave única
 const PLAN_ALIASES = {
   free: PLAN_TYPES.FREE,

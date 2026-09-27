@@ -1,12 +1,17 @@
 import React, { useState } from 'react';
-import { View, Text, Image, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, Alert, ScrollView, Platform } from 'react-native';
+import { View, Text, Image, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, ScrollView, Platform } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import axios from 'axios';
 import API_BASE_URL from '../api';
+import { useLanguage } from '../contexts/LanguageContext';
+import AMPAlertModal from '../components/Common/AMPAlertModal';
 
 const LoginScreen = ({ navigation }) => {
+  const { t } = useLanguage();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [modalVisible, setModalVisible] = useState(false);
+  const [modalData, setModalData] = useState({ type: 'error', title: '', message: '' });
 
   const handleLogin = async () => {
     try {
@@ -14,14 +19,15 @@ const LoginScreen = ({ navigation }) => {
       const response = await axios.post(`${API_BASE_URL}/login`, {
         email,
         password,
-      });
+      }, { timeout: 15000 });
       
       console.log('Login bem-sucedido:', response.data);
       navigation.navigate('Home', { user: response.data.user });
     } catch (error) {
       console.error('Erro no login:', error.response?.data || error.message);
-      const message = error.response?.data?.error || 'Erro ao realizar login';
-      Alert.alert('Erro', message);
+      const message = error.response?.data?.error || t('login_error_generic');
+      setModalData({ type: 'error', title: t('error'), message });
+      setModalVisible(true);
     }
   };
 
@@ -45,10 +51,10 @@ const LoginScreen = ({ navigation }) => {
         
         <View style={styles.formCard}>
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Email</Text>
+            <Text style={styles.label}>{t('login_email_label')}</Text>
             <TextInput
               style={styles.input}
-              placeholder="Insira um email válido"
+              placeholder={t('login_email_placeholder')}
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
@@ -57,10 +63,10 @@ const LoginScreen = ({ navigation }) => {
           </View>
           
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Senha</Text>
+            <Text style={styles.label}>{t('login_password_label')}</Text>
             <TextInput
               style={styles.input}
-              placeholder="Insira sua senha"
+              placeholder={t('login_password_placeholder')}
               value={password}
               onChangeText={setPassword}
               secureTextEntry
@@ -68,14 +74,23 @@ const LoginScreen = ({ navigation }) => {
           </View>
           
           <TouchableOpacity style={styles.loginButton} onPress={handleLogin}>
-            <Text style={styles.loginButtonText}>Entrar</Text>
+            <Text style={styles.loginButtonText}>{t('login_cta')}</Text>
           </TouchableOpacity>
           
           <TouchableOpacity onPress={() => navigation.navigate('ForgotPassword')}>
-            <Text style={styles.forgotPassword}>Esqueceu sua senha?</Text>
+            <Text style={styles.forgotPassword}>{t('login_forgot')}</Text>
           </TouchableOpacity>
         </View>
       </ScrollView>
+      <AMPAlertModal
+        visible={modalVisible}
+        type={modalData.type}
+        title={modalData.title}
+        message={modalData.message}
+        confirmButtonText={t('ok')}
+        onConfirm={() => setModalVisible(false)}
+        onCancel={() => setModalVisible(false)}
+      />
     </View>
   );
 };

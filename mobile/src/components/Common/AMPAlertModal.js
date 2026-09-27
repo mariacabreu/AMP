@@ -10,6 +10,7 @@ import {
   Image,
 } from 'react-native';
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 /**
  * AMPAlertModal
@@ -30,12 +31,16 @@ const AMPAlertModal = ({
   type = 'info',
   title,
   message,
-  confirmButtonText = 'Ok',
-  cancelButtonText = 'Cancelar',
+  confirmButtonText,
+  cancelButtonText,
   onConfirm,
   onCancel,
   isLoading = false,
 }) => {
+  const { t } = useLanguage();
+  const defaultConfirm = type === 'confirm' ? t('confirm') : type === 'error' ? t('ok') : type === 'warning' ? t('ok') : t('ok');
+  const resolvedConfirm = confirmButtonText ?? defaultConfirm;
+  const resolvedCancel = cancelButtonText ?? t('cancel');
   if (!visible) return null;
 
   const getStyleByType = () => {
@@ -74,6 +79,34 @@ const AMPAlertModal = ({
   };
 
   const { color, icon, isSuccess } = getStyleByType();
+
+  const resolveButtonLabel = (label, fallbackKey) => {
+    if (label !== undefined && label !== null) {
+      const lower = String(label).toLowerCase().trim();
+      const map = {
+        'ok': 'ok',
+        'okay': 'ok',
+        'confirmar': 'confirm',
+        'confirm': 'confirm',
+        'cancelar': 'cancel',
+        'cancel': 'cancel',
+        'salvar': 'save',
+        'save': 'save',
+        'fechar': 'close',
+        'close': 'close',
+        'excluir': 'delete',
+        'delete': 'delete',
+        'editar': 'edit',
+        'edit': 'edit',
+      };
+      const key = map[lower];
+      return key ? t(key) : label;
+    }
+    return t(fallbackKey);
+  };
+
+  const finalCancelLabel = resolveButtonLabel(cancelButtonText, 'cancel');
+  const finalConfirmLabel = resolveButtonLabel(confirmButtonText, (type === 'confirm' ? 'confirm' : 'ok'));
 
   return (
     <Modal
@@ -124,7 +157,7 @@ const AMPAlertModal = ({
                 onPress={onCancel}
                 activeOpacity={0.8}
               >
-                <Text style={styles.cancelButtonText}>{cancelButtonText}</Text>
+                <Text style={styles.cancelButtonText}>{finalCancelLabel}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.confirmButton, { backgroundColor: color }]}
@@ -135,7 +168,7 @@ const AMPAlertModal = ({
                 {isLoading ? (
                   <ActivityIndicator size="small" color="#fff" />
                 ) : (
-                  <Text style={styles.confirmButtonText}>{confirmButtonText}</Text>
+                  <Text style={styles.confirmButtonText}>{finalConfirmLabel}</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -149,7 +182,7 @@ const AMPAlertModal = ({
               {isLoading ? (
                 <ActivityIndicator size="small" color="#fff" />
               ) : (
-                <Text style={styles.confirmButtonText}>{confirmButtonText}</Text>
+                <Text style={styles.confirmButtonText}>{finalConfirmLabel}</Text>
               )}
             </TouchableOpacity>
           )}

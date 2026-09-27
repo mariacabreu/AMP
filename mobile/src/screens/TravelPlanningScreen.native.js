@@ -265,7 +265,9 @@ export default function TravelPlanningScreen(props) {
       if (status !== 'granted') {
         console.log('❌ Permissão negada');
         Alert.alert('Permissão negada', 'Precisamos da sua localização para usar o mapa!');
-        throw new Error('Permissão negada');
+        setRouteStatus('Permissão de localização negada. Ative a geolocalização nas configurações do navegador.');
+        console.log('=== getCurrentLocation DONE (sem permissão) ===');
+        return;
       }
 
       let location = await Location.getCurrentPositionAsync({
@@ -283,29 +285,14 @@ export default function TravelPlanningScreen(props) {
       console.log('✅ Setting startLocation to:', label);
       setStartLocation(label);
       setRouteStatus('Localização atual obtida. Escolha um destino para traçar a rota');
+      console.log('=== getCurrentLocation DONE ===');
       return;
     } catch (error) {
-      console.error('❌ Error in getCurrentLocation, using fallback:', error);
+      console.error('❌ Error in getCurrentLocation:', error);
+      setRouteStatus('Não foi possível obter sua localização. Verifique as permissões e tente novamente.');
+      console.log('=== getCurrentLocation DONE (com erro) ===');
+      return;
     }
-    
-    console.log('⚠️ Using fallback location');
-    const fallbackCoords = {
-      latitude: -23.5505,
-      longitude: -46.6333,
-    };
-    setCurrentLocation(fallbackCoords);
-    let label = 'São Paulo, SP (localização padrão)';
-    try {
-      const fallbackLabel = await fetchLocationLabel(fallbackCoords);
-      if (fallbackLabel !== 'Localização atual') {
-        label = fallbackLabel;
-      }
-    } catch (labelError) {
-      console.log('Could not get fallback label');
-    }
-    setStartLocation(label);
-    setRouteStatus('Usando localização aproximada. Ative a geolocalização para rota mais precisa');
-    console.log('=== getCurrentLocation DONE ===');
   };
 
   const fetchDestinationSuggestions = async (query) => {

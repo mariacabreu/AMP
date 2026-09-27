@@ -146,7 +146,7 @@ const PremiumPlanScreen = ({ navigation, route }) => {
     {
       id: 1,
       title: 'Plano Mensal',
-      price: '19,99',
+      price: '14,90',
       planType: 'mensal',
       benefits: [
         { text: 'Sem anúncios', icon: 'advertisements-off' },
@@ -162,7 +162,7 @@ const PremiumPlanScreen = ({ navigation, route }) => {
     {
       id: 2,
       title: 'Plano Trimestral',
-      price: '56,99',
+      price: '39,90',
       planType: 'trimestral',
       benefits: [
         { text: 'Sem anúncios', icon: 'advertisements-off' },
@@ -178,7 +178,7 @@ const PremiumPlanScreen = ({ navigation, route }) => {
     {
       id: 3,
       title: 'Plano Anual',
-      price: '215,99',
+      price: '129,90',
       planType: 'anual',
       benefits: [
         { text: 'Tudo dos outros planos', icon: 'all-inclusive' },

@@ -1,22 +1,24 @@
 import React, { useState } from 'react';
 import { View, Text, Image, TextInput, TouchableOpacity, StyleSheet, SafeAreaView, Alert } from 'react-native';
+import { useLanguage } from '../contexts/LanguageContext';
 
 const ForgotPasswordScreen = ({ navigation }) => {
+  const { t } = useLanguage();
   const [email, setEmail] = useState('');
 
   const handleResetPassword = () => {
     if (!email) {
-      Alert.alert('Erro', 'Por favor, insira seu email');
+      Alert.alert(t('error'), 'Por favor, insira seu email');
       return;
     }
-    Alert.alert('Sucesso', 'Um link de recuperação foi enviado para seu email.');
+    Alert.alert(t('success'), t('forgot_success_message'));
     navigation.navigate('Login');
   };
 
   return (
     <SafeAreaView style={styles.container}>
       <TouchableOpacity style={styles.backButton} onPress={() => navigation.goBack()}>
-        <Text style={styles.backButtonText}>← Voltar</Text>
+        <Text style={styles.backButtonText}>← {t('back')}</Text>
       </TouchableOpacity>
       <View style={styles.content}>
         <Image
@@ -27,10 +29,10 @@ const ForgotPasswordScreen = ({ navigation }) => {
         
         <View style={styles.formCard}>
           <View style={styles.inputContainer}>
-            <Text style={styles.label}>Email</Text>
+            <Text style={styles.label}>{t('forgot_email_label')}</Text>
             <TextInput
               style={styles.input}
-              placeholder="Insira o email cadastrado"
+              placeholder={t('forgot_email_placeholder')}
               value={email}
               onChangeText={setEmail}
               keyboardType="email-address"
@@ -43,7 +45,7 @@ const ForgotPasswordScreen = ({ navigation }) => {
               style={[styles.button, styles.cancelButton]} 
               onPress={() => navigation.goBack()}
             >
-              <Text style={styles.cancelButtonText}>Cancel</Text>
+              <Text style={styles.cancelButtonText}>{t('cancel')}</Text>
             </TouchableOpacity>
             
             <TouchableOpacity 

@@ -1,7 +1,9 @@
 import React from 'react';
 import { View, Text, Image, TouchableOpacity, StyleSheet, SafeAreaView } from 'react-native';
+import { useLanguage } from '../contexts/LanguageContext';
 
 const InitialScreen = ({ navigation }) => {
+  const { t } = useLanguage();
   return (
     <SafeAreaView style={styles.container}>
       <View style={styles.content}>
@@ -21,14 +23,14 @@ const InitialScreen = ({ navigation }) => {
               style={[styles.button, styles.outlineButton]} 
               onPress={() => navigation.navigate('Register')}
             >
-              <Text style={styles.outlineButtonText}>Criar Conta</Text>
+              <Text style={styles.outlineButtonText}>{t('initial_cta_register')}</Text>
             </TouchableOpacity>
             
             <TouchableOpacity 
               style={[styles.button, styles.filledButton]} 
               onPress={() => navigation.navigate('Login')}
             >
-              <Text style={styles.filledButtonText}>Entrar</Text>
+              <Text style={styles.filledButtonText}>{t('initial_cta_login')}</Text>
             </TouchableOpacity>
           </View>
         </View>

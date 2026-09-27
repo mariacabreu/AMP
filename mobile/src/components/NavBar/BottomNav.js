@@ -2,16 +2,18 @@ import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useLanguage } from '../../contexts/LanguageContext';
 
 const navItems = [
-  { name: 'Home', icon: 'home', iconType: 'Ionicons', route: 'Home' },
-  { name: 'Financeiro', icon: 'currency-usd', iconType: 'MaterialCommunityIcons', route: 'Report' }, // cifrão ($)
-  { name: 'Peças', icon: 'wrench', iconType: 'MaterialCommunityIcons', route: 'PartsCatalog' }, // chave inglesa
-  { name: 'Checklist', icon: 'clipboard-check-outline', iconType: 'MaterialCommunityIcons', route: 'Checklist' },
-  { name: 'Config', icon: 'settings-sharp', iconType: 'Ionicons', route: 'Settings' }
+  { labelKey: 'nav_home', icon: 'home', iconType: 'Ionicons', route: 'Home' },
+  { labelKey: 'nav_report', icon: 'currency-usd', iconType: 'MaterialCommunityIcons', route: 'Report' },
+  { labelKey: 'nav_parts', icon: 'wrench', iconType: 'MaterialCommunityIcons', route: 'PartsCatalog', fallback: 'Peças' },
+  { labelKey: 'nav_checklist', icon: 'clipboard-check-outline', iconType: 'MaterialCommunityIcons', route: 'Checklist', fallback: 'Checklist' },
+  { labelKey: 'nav_settings', icon: 'settings-sharp', iconType: 'Ionicons', route: 'Settings' }
 ];
 
 const BottomNav = ({ navigation, user, activeScreen = 'Home' }) => {
+  const { t } = useLanguage();
   const insets = useSafeAreaInsets();
 
   const renderIcon = (item, isActive) => {
@@ -31,21 +33,23 @@ const BottomNav = ({ navigation, user, activeScreen = 'Home' }) => {
   return (
     <View style={[styles.navBar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
       {navItems.map((item) => {
-        const isActive = item.name === activeScreen;
+        const isActive = item.route === activeScreen;
+        const rawLabel = t(item.labelKey);
+        const label = rawLabel === item.labelKey && item.fallback ? item.fallback : rawLabel;
         return (
           <TouchableOpacity
-            key={item.name}
+            key={item.route}
             style={styles.navItem}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel={item.name}
+            accessibilityLabel={label}
             accessibilityState={{ selected: isActive }}
             onPress={() => navigation.navigate(item.route, { user })}
           >
             {isActive && <View style={styles.activeDot} />}
             {renderIcon(item, isActive)}
             <Text style={[styles.navText, isActive && styles.navTextActive]}>
-              {item.name}
+              {label}
             </Text>
           </TouchableOpacity>
         );
