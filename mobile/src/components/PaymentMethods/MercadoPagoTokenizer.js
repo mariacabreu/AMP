@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useRef, useState, useEffect } from 'react';
 import { Platform } from 'react-native';
 import { WebView } from 'react-native-webview';
 
@@ -146,8 +146,64 @@ const TOKENIZER_HTML_TEMPLATE = (publicKey, siteId = 'MLB') => `<!DOCTYPE html>
 
 function buildHtmlSource(publicKey, siteId) {
   const html = TOKENIZER_HTML_TEMPLATE(publicKey || '', siteId || 'MLB');
-  const prefix = Platform.OS === 'web' ? '' : '';
-  return { html: prefix + html };
+  return { html };
+}
+
+const MP_API_BASE = 'https://api.mercadopago.com';
+
+async function mpFetchJson(url) {
+  const res = await fetch(url);
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    const cause = data && data.cause && data.cause[0];
+    throw new Error((cause && cause.description) || (data && data.message) || 'Falha ao consultar o Mercado Pago.');
+  }
+  return data;
+}
+
+// Tokeniza o cartão na web usando o endpoint público do MP (o mesmo consumido pelo SDK v2)
+async function mpCreateCardTokenWeb(publicKey, card) {
+  const cardNumber = String(card.cardNumber || card.number || '').replace(/\s+/g, '');
+  const body = {
+    card_number: cardNumber,
+    expiration_month: String(card.expirationMonth || '').trim(),
+    expiration_year: String(card.expirationYear || '').trim(),
+    security_code: String(card.securityCode || card.cvv || '').trim(),
+    cardholder: {
+      name: String(card.cardholderName || card.name || '').trim(),
+      identification: {
+        type: String(card.identificationType || card.docType || 'CPF').trim(),
+        number: String(card.identificationNumber || card.docNumber || '').replace(/[^\d]/g, ''),
+      },
+    },
+  };
+  const url = `${MP_API_BASE}/v1/card_tokens?public_key=${encodeURIComponent(publicKey || '')}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data || !data.id) {
+    const cause = data && data.cause && data.cause[0];
+    throw new Error((cause && cause.description) || (data && data.message) || 'Não foi possível validar os dados do cartão.');
+  }
+  return data;
+}
+
+async function mpGetPaymentMethodsWeb(publicKey, bin) {
+  const cleanBin = String(bin || '').replace(/\s+/g, '');
+  return mpFetchJson(
+    `${MP_API_BASE}/v1/payment_methods?public_key=${encodeURIComponent(publicKey || '')}&bin=${encodeURIComponent(cleanBin)}`
+  );
+}
+
+async function mpGetInstallmentsWeb(publicKey, amount, bin, paymentTypeId) {
+  const cleanBin = String(bin || '').replace(/\s+/g, '');
+  let url = `${MP_API_BASE}/v1/payment_methods/installments?public_key=${encodeURIComponent(publicKey || '')}` +
+    `&amount=${encodeURIComponent(amount)}&bin=${encodeURIComponent(cleanBin)}`;
+  if (paymentTypeId) url += `&payment_type_id=${encodeURIComponent(paymentTypeId)}`;
+  return mpFetchJson(url);
 }
 
 const MercadoPagoTokenizer = ({
@@ -157,21 +213,19 @@ const MercadoPagoTokenizer = ({
   onResult,
   style,
 }) => {
+  const isWeb = Platform.OS === 'web';
   const webViewRef = useRef(null);
   const [initialized, setInitialized] = useState(false);
   const pendingQueue = useRef([]);
 
+  const emit = (payload) => {
+    if (typeof onResult === 'function') onResult({ __amp: true, ...payload });
+  };
+
+  // Nativo: envia mensagem para dentro do WebView (protocolo postMessage)
   const sendMessage = (obj) => {
     const payload = { ...obj, __amp: true };
     const raw = JSON.stringify(payload);
-    if (Platform.OS === 'web') {
-      const iframe = webViewRef.current && (webViewRef.current.getIframeRef ? webViewRef.current.getIframeRef() : null);
-      if (iframe && iframe.contentWindow) {
-        try { iframe.contentWindow.postMessage(raw, '*'); return; } catch(_) {}
-      }
-      pendingQueue.current.push(payload);
-      return;
-    }
     if (webViewRef.current && webViewRef.current.injectJavaScript) {
       const script = `
         (function(){
@@ -198,15 +252,68 @@ const MercadoPagoTokenizer = ({
   };
 
   const createCardToken = (card) => {
-    sendMessage({ type: 'createCardToken', card });
+    if (!isWeb) {
+      sendMessage({ type: 'createCardToken', card });
+      return;
+    }
+    if (!publicKey) {
+      emit({
+        type: 'createCardToken', ok: false, token: null,
+        error: 'Meio de pagamento indisponível. Recarregue a página e tente novamente.',
+      });
+      return;
+    }
+    (async () => {
+      try {
+        const tokenData = await mpCreateCardTokenWeb(publicKey, card);
+        let paymentMethodId = (tokenData.payment_method && tokenData.payment_method.id) || null;
+        const issuerId = (tokenData.card && tokenData.card.issuer && tokenData.card.issuer.id) || null;
+        if (!paymentMethodId) {
+          try {
+            const binDigits = tokenData.first_six_digits
+              || String(card.cardNumber || '').replace(/\s+/g, '').slice(0, 6);
+            const methods = await mpGetPaymentMethodsWeb(publicKey, binDigits);
+            if (Array.isArray(methods) && methods.length && methods[0].id) {
+              paymentMethodId = methods[0].id;
+            }
+          } catch (_) { /* backend aplica fallback de bandeira */ }
+        }
+        emit({
+          type: 'createCardToken',
+          ok: true,
+          token: tokenData.id,
+          status: tokenData.status || null,
+          payment_method_id: paymentMethodId,
+          issuer_id: issuerId,
+          card_data: tokenData,
+          error: null,
+        });
+      } catch (err) {
+        emit({ type: 'createCardToken', ok: false, token: null, error: (err && err.message) || String(err) });
+      }
+    })();
   };
 
   const getPaymentMethods = (bin) => {
-    sendMessage({ type: 'getPaymentMethods', bin });
+    if (!isWeb) {
+      sendMessage({ type: 'getPaymentMethods', bin });
+      return;
+    }
+    if (!publicKey) return;
+    mpGetPaymentMethodsWeb(publicKey, bin)
+      .then((data) => emit({ type: 'getPaymentMethods', ok: true, data: data || [] }))
+      .catch((err) => emit({ type: 'getPaymentMethods', ok: false, error: (err && err.message) || String(err) }));
   };
 
   const getInstallments = (amount, bin, paymentTypeId) => {
-    sendMessage({ type: 'getInstallments', amount, bin, paymentTypeId });
+    if (!isWeb) {
+      sendMessage({ type: 'getInstallments', amount, bin, paymentTypeId });
+      return;
+    }
+    if (!publicKey) return;
+    mpGetInstallmentsWeb(publicKey, amount, bin, paymentTypeId)
+      .then((data) => emit({ type: 'getInstallments', ok: true, data: data || [] }))
+      .catch((err) => emit({ type: 'getInstallments', ok: false, error: (err && err.message) || String(err) }));
   };
 
   const exposed = { init, createCardToken, getPaymentMethods, getInstallments };
@@ -215,10 +322,10 @@ const MercadoPagoTokenizer = ({
     onReady(exposed);
   }
 
-  const handleMessage = (event) => {
+  // Nativo: recebe mensagens do WebView
+  const handleData = (raw) => {
     let data = null;
     try {
-      const raw = (event && event.nativeEvent && event.nativeEvent.data) || (event && event.data) || null;
       if (!raw) return;
       data = typeof raw === 'string' ? JSON.parse(raw) : raw;
     } catch(_) {
@@ -241,7 +348,24 @@ const MercadoPagoTokenizer = ({
     if (typeof onResult === 'function') onResult(data);
   };
 
+  const handleMessage = (event) => {
+    handleData((event && event.nativeEvent && event.nativeEvent.data) || (event && event.data) || null);
+  };
+
+  // Web: fica "pronto" assim que a public key estiver disponível
+  useEffect(() => {
+    if (!isWeb || !publicKey) return undefined;
+    setInitialized(true);
+    emit({ type: 'init', ok: true });
+    return undefined;
+  }, [isWeb, publicKey]);
+
   const source = buildHtmlSource(publicKey, siteId);
+
+  // Web: tokenização é feita via API do MP (nenhum elemento visível é renderizado)
+  if (isWeb) {
+    return null;
+  }
 
   return (
     <WebView

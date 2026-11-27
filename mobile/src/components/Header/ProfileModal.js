@@ -1,8 +1,18 @@
-import React from 'react';
-import { View, Text, Image, StyleSheet, TouchableOpacity, ScrollView, Modal, TextInput, Pressable, Platform } from 'react-native';
+import React, { useState, useEffect } from 'react';
+import { View, Text, Image, StyleSheet, TouchableOpacity, ScrollView, Modal, TextInput, Pressable, Platform, ActivityIndicator } from 'react-native';
 import { Ionicons, FontAwesome5, MaterialCommunityIcons } from '@expo/vector-icons';
 import { getPlanInfo, canAddVehicle, getVehicleLimitLabel } from '../../utils/planLimits';
 import { useLanguage } from '../../contexts/LanguageContext';
+
+const _cleanCep = (value) => String(value || '').replace(/\D/g, '').slice(0, 8);
+
+const formatCEP = (text) => {
+  const cleaned = String(text || '').replace(/\D/g, '').slice(0, 8);
+  if (cleaned.length >= 5) {
+    return `${cleaned.slice(0, 5)}-${cleaned.slice(5, 8)}`;
+  }
+  return cleaned;
+};
 
 const ProfileModal = ({
   visible,
@@ -39,6 +49,55 @@ const ProfileModal = ({
   };
 
   const expiresBr = formatDateBr(premiumExpiresAt || loggedUser?.premium_expires_at);
+
+  const [cepLoading, setCepLoading] = useState(false);
+  const [lastCepLookup, setLastCepLookup] = useState('');
+
+  // Exibe o valor do formulário e, enquanto ele não existir, o salvo no usuário logado
+  const billingValue = (field) => profileForm?.[field] ?? loggedUser?.[field] ?? '';
+  const billingFilled = (field) => String(profileForm?.[field] ?? '').trim().length > 0;
+  const billingCleanCep = _cleanCep(billingValue('billing_cep'));
+
+  const applyBillingField = (field, value) => {
+    if (onChangeField) onChangeField(field, value);
+  };
+
+  const lookupCep = async ({ silent } = {}) => {
+    const clean = _cleanCep(billingValue('billing_cep'));
+    if (clean.length !== 8 || cepLoading) return;
+
+    setCepLoading(true);
+    try {
+      const res = await fetch(`https://viacep.com.br/ws/${clean}/json/`);
+      const data = await res.json();
+      if (!res.ok || data?.erro) return;
+
+      if (data?.logradouro && !billingFilled('billing_street')) {
+        applyBillingField('billing_street', data.logradouro);
+      }
+      if (data?.bairro && !billingFilled('billing_neighborhood')) {
+        applyBillingField('billing_neighborhood', data.bairro);
+      }
+      if (data?.localidade && !billingFilled('billing_city')) {
+        applyBillingField('billing_city', data.localidade);
+      }
+      if (data?.uf && String(profileForm?.billing_state ?? '').trim().length !== 2) {
+        applyBillingField('billing_state', String(data.uf).toUpperCase().slice(0, 2));
+      }
+    } catch (e) {
+      if (!silent) console.warn('Falha ao consultar CEP:', e?.message);
+    } finally {
+      setCepLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (billingCleanCep.length !== 8) return;
+    if (billingCleanCep === lastCepLookup) return;
+    setLastCepLookup(billingCleanCep);
+    lookupCep({ silent: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [billingCleanCep, lastCepLookup]);
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
@@ -145,6 +204,98 @@ const ProfileModal = ({
               placeholder="(00) 00000-0000"
               keyboardType="phone-pad"
             />
+
+            {/*
+              Endereço de cobrança: mesmos dados pedidos no pagamento com cartão.
+              O que for salvo aqui preenche automaticamente a tela de pagamento.
+            */}
+            <View style={styles.billingHeaderRow}>
+              <MaterialCommunityIcons name="map-marker-outline" size={18} color="#555555" />
+              <Text style={styles.billingTitle}>Endereço de cobrança</Text>
+            </View>
+            <Text style={styles.billingHint}>
+              Usado para preencher automaticamente os dados do titular no pagamento.
+            </Text>
+
+            <View style={styles.row}>
+              <View style={[styles.inputGroup, { flex: 0.5, marginRight: 10 }]}>
+                <Text style={styles.inputLabel}>CEP</Text>
+                <View style={styles.inputButtonContainer}>
+                  <TextInput
+                    style={styles.inputButtonField}
+                    value={billingValue('billing_cep')}
+                    onChangeText={(text) => applyBillingField('billing_cep', formatCEP(text))}
+                    placeholder="00000-000"
+                    keyboardType="numeric"
+                    maxLength={9}
+                  />
+                  <TouchableOpacity
+                    style={styles.inputButtonAction}
+                    onPress={() => lookupCep({ silent: false })}
+                    disabled={cepLoading}
+                  >
+                    {cepLoading ? (
+                      <ActivityIndicator size="small" color="#111111" />
+                    ) : (
+                      <MaterialCommunityIcons name="magnify" size={20} color="#111111" />
+                    )}
+                  </TouchableOpacity>
+                </View>
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.inputLabel}>UF</Text>
+                <TextInput
+                  style={styles.input}
+                  value={billingValue('billing_state')}
+                  onChangeText={(text) => applyBillingField('billing_state', text.toUpperCase().slice(0, 2))}
+                  placeholder="SP"
+                  autoCapitalize="characters"
+                  maxLength={2}
+                />
+              </View>
+            </View>
+
+            <View style={styles.row}>
+              <View style={[styles.inputGroup, { flex: 1, marginRight: 10 }]}>
+                <Text style={styles.inputLabel}>Rua / Logradouro</Text>
+                <TextInput
+                  style={styles.input}
+                  value={billingValue('billing_street')}
+                  onChangeText={(text) => applyBillingField('billing_street', text)}
+                  placeholder="Av. Paulista"
+                />
+              </View>
+              <View style={{ width: 90 }}>
+                <Text style={styles.inputLabel}>Número</Text>
+                <TextInput
+                  style={styles.input}
+                  value={billingValue('billing_number')}
+                  onChangeText={(text) => applyBillingField('billing_number', text)}
+                  placeholder="123"
+                />
+              </View>
+            </View>
+
+            <View style={styles.row}>
+              <View style={[styles.inputGroup, { flex: 1, marginRight: 10 }]}>
+                <Text style={styles.inputLabel}>Bairro</Text>
+                <TextInput
+                  style={styles.input}
+                  value={billingValue('billing_neighborhood')}
+                  onChangeText={(text) => applyBillingField('billing_neighborhood', text)}
+                  placeholder="Bela Vista"
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.inputLabel}>Cidade</Text>
+                <TextInput
+                  style={styles.input}
+                  value={billingValue('billing_city')}
+                  onChangeText={(text) => applyBillingField('billing_city', text)}
+                  placeholder="São Paulo"
+                />
+              </View>
+            </View>
 
             <TouchableOpacity
               style={[styles.saveButton, saving && styles.saveButtonDisabled]}
@@ -375,6 +526,55 @@ const styles = StyleSheet.create({
     fontSize: 14,
     color: '#000000',
     backgroundColor: '#FAFAFA'
+  },
+  row: {
+    flexDirection: 'row',
+    justifyContent: 'space-between'
+  },
+  inputGroup: {
+    flex: 1
+  },
+  billingHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: 26,
+    paddingTop: 18,
+    borderTopWidth: 1,
+    borderTopColor: '#EDEDED'
+  },
+  billingTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+    color: '#000000',
+    marginLeft: 6
+  },
+  billingHint: {
+    fontSize: 11,
+    color: '#777777',
+    marginTop: 4,
+    lineHeight: 15
+  },
+  inputButtonContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderColor: '#E0E0E0',
+    borderRadius: 12,
+    backgroundColor: '#FAFAFA',
+    paddingLeft: 4
+  },
+  inputButtonField: {
+    flex: 1,
+    paddingHorizontal: 10,
+    paddingVertical: 12,
+    fontSize: 14,
+    color: '#000000'
+  },
+  inputButtonAction: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center'
   },
   saveButton: {
     backgroundColor: '#FFCF00',

@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import axios from 'axios';
 import { useFocusEffect } from '@react-navigation/native';
 import API_BASE_URL from '../api';
+import { withBillingAddress, pickBillingAddress } from '../utils/billingAddress';
 import BottomNav from '../components/NavBar/BottomNav';
 import Header from '../components/Header/Header';
 import CostChart from '../components/Report/CostChart';
@@ -39,11 +40,13 @@ const ReportScreen = ({ navigation, route }) => {
     user_name: loggedUser?.full_name || 'Usuário',
     is_premium: loggedUser?.is_premium || false,
   });
-  const [profileForm, setProfileForm] = useState({
-    full_name: loggedUser?.full_name || '',
-    email: loggedUser?.email || '',
-    phone: loggedUser?.phone || '',
-  });
+  const [profileForm, setProfileForm] = useState(
+    withBillingAddress({
+      full_name: loggedUser?.full_name || '',
+      email: loggedUser?.email || '',
+      phone: loggedUser?.phone || '',
+    }, loggedUser)
+  );
   const [avatarUri, setAvatarUri] = useState(loggedUser?.avatar_url || null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -129,6 +132,7 @@ const ReportScreen = ({ navigation, route }) => {
         full_name: profileForm.full_name,
         email: profileForm.email,
         phone: profileForm.phone,
+        ...pickBillingAddress(profileForm),
       });
       setStatus((prev) => ({ ...prev, user_name: profileForm.full_name }));
     } catch (error) {

@@ -1,13 +1,19 @@
-import React, { useState, useEffect } from 'react';
-import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Image, Linking } from 'react-native';
+import React, { useState, useEffect, useCallback } from 'react';
+import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView, Alert, ActivityIndicator, Image, Linking, Platform } from 'react-native';
 import * as Location from 'expo-location';
-import { MaterialIcons, FontAwesome5, Ionicons } from '@expo/vector-icons';
+import { useFocusEffect } from '@react-navigation/native';
+import { MaterialIcons, FontAwesome5, Ionicons, MaterialCommunityIcons } from '@expo/vector-icons';
 import BottomNav from '../components/NavBar/BottomNav';
 import LeafletMap from '../components/Map/LeafletMap';
+import PremiumGate from '../components/Premium/PremiumGate';
+import axios from 'axios';
+import API_BASE_URL from '../api';
 
 export default function TravelPlanningScreen(props) {
   const { navigation, route } = props;
   const loggedUser = route.params?.user;
+  const [isPremium, setIsPremium] = useState(true);
+  const [checkedPremium, setCheckedPremium] = useState(false);
   const [currentLocation, setCurrentLocation] = useState(null);
   const [startLocation, setStartLocation] = useState('');
   const [endLocation, setEndLocation] = useState('');
@@ -24,7 +30,8 @@ export default function TravelPlanningScreen(props) {
   const [mapRegion, setMapRegion] = useState(null);
   const [routeCoordinates, setRouteCoordinates] = useState([]);
   const [routeStatus, setRouteStatus] = useState('Selecione um destino e calcule a rota');
-  const [scrollEnabled, setScrollEnabled] = useState(true);
+  const [vehicleId, setVehicleId] = useState(null);
+  const [generatingReport, setGeneratingReport] = useState(false);
 
   const formatDistance = (distanceInMeters) => {
     return `${(distanceInMeters / 1000).toFixed(1)} KM`;
@@ -123,6 +130,29 @@ export default function TravelPlanningScreen(props) {
   useEffect(() => {
     getCurrentLocation();
   }, []);
+
+  useFocusEffect(
+    useCallback(() => {
+      let isActive = true;
+      (async () => {
+        try {
+          if (loggedUser?.id) {
+            const res = await axios.get(`${API_BASE_URL}/user/status/${loggedUser.id}`);
+            if (isActive) {
+              setIsPremium(Boolean(res.data?.is_premium));
+              const v = res.data?.vehicle || (Array.isArray(res.data?.vehicles) ? res.data.vehicles[0] : null);
+              if (v?.id) setVehicleId(v.id);
+            }
+          }
+        } catch (e) {
+          console.log('Erro ao verificar premium:', e);
+        } finally {
+          if (isActive) setCheckedPremium(true);
+        }
+      })();
+      return () => { isActive = false; };
+    }, [loggedUser?.id])
+  );
 
   const fetchStartSuggestions = async (query) => {
     try {
@@ -288,7 +318,7 @@ export default function TravelPlanningScreen(props) {
       console.log('=== getCurrentLocation DONE ===');
       return;
     } catch (error) {
-      console.error('❌ Error in getCurrentLocation:', error);
+      console.log('Localização indisponível:', (error && error.message) || error);
       setRouteStatus('Não foi possível obter sua localização. Verifique as permissões e tente novamente.');
       console.log('=== getCurrentLocation DONE (com erro) ===');
       return;
@@ -377,6 +407,14 @@ export default function TravelPlanningScreen(props) {
   };
 
   const handleCalculateDistance = async () => {
+    if (checkedPremium && !isPremium) {
+      navigation.navigate('PremiumPlan', {
+        user: loggedUser,
+        fromFeature: 'Calcular Rota (Distância e Tempo)',
+      });
+      return;
+    }
+
     const origin = selectedStartLocation || currentLocation;
 
     if (!origin?.latitude || !origin?.longitude) {
@@ -519,13 +557,29 @@ export default function TravelPlanningScreen(props) {
     }
   };
 
-  const handleGenerateReport = () => {
+  const handleGenerateReport = async () => {
     if (distance === '0.0 KM') {
       Alert.alert('Aviso', 'Calcule a distância primeiro');
       return;
     }
     const numericDistance = parseFloat(distance.replace(' KM', '').replace(',', '.'));
-    
+
+    // Análise de aptidão do veículo para a viagem (IA + histórico/checklist de peças)
+    let analysis = null;
+    if (vehicleId) {
+      try {
+        setGeneratingReport(true);
+        const res = await axios.post(`${API_BASE_URL}/vehicle/trip-analysis/${vehicleId}`, {
+          distance_km: numericDistance,
+        });
+        analysis = res.data || null;
+      } catch (e) {
+        console.log('Análise da viagem indisponível, usando recomendações locais:', e?.message);
+      } finally {
+        setGeneratingReport(false);
+      }
+    }
+
     const newTrip = {
       id: Date.now().toString(),
       date: new Date().toLocaleDateString('pt-BR'),
@@ -533,8 +587,12 @@ export default function TravelPlanningScreen(props) {
       endLocation: endLocation,
       distance: distance,
       duration: duration,
-      vehicleStatus: numericDistance < 1500 ? 'Bom estado geral' : 'Requer atenção',
-      maintenanceItems: getMaintenanceRecommendations(numericDistance)
+      statusLevel: analysis?.status || null,
+      vehicleStatus: analysis?.label || (numericDistance < 1500 ? 'Bom estado geral' : 'Requer atenção'),
+      statusSummary: analysis?.summary || '',
+      maintenanceItems: (Array.isArray(analysis?.maintenance) && analysis.maintenance.length)
+        ? analysis.maintenance
+        : getMaintenanceRecommendations(numericDistance)
     };
 
     navigation.navigate('TripHistory', { user: loggedUser, newTrip: newTrip });
@@ -560,7 +618,6 @@ export default function TravelPlanningScreen(props) {
         style={styles.scrollView}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={true}
-        scrollEnabled={scrollEnabled}
       >
         <Text style={styles.subtitle}>Planeje a sua viagem com segurança.</Text>
 
@@ -589,8 +646,6 @@ export default function TravelPlanningScreen(props) {
                     origin={coords}
                     destination={dest}
                     routeCoordinates={routeCoordinates}
-                    onTouchStart={() => setScrollEnabled(false)}
-                    onTouchEnd={() => setScrollEnabled(true)}
                   />
                   <View style={styles.mapOverlay}>
                     <View style={styles.routeBadge}>
@@ -711,14 +766,31 @@ export default function TravelPlanningScreen(props) {
             <View style={styles.distanceBox}>
               <Text style={styles.distanceText}>{distance}</Text>
               <TouchableOpacity
-                style={styles.calculateButton}
+                style={[
+                  styles.calculateButton,
+                  checkedPremium && !isPremium && styles.calculateButtonLocked,
+                ]}
                 onPress={handleCalculateDistance}
                 disabled={calculatingRoute}
               >
                 {calculatingRoute ? (
                   <ActivityIndicator size="small" color="#FFF" />
                 ) : (
-                  <Text style={styles.calculateButtonText}>Calcular Km</Text>
+                  <View style={styles.calculateButtonContent}>
+                    {checkedPremium && !isPremium && (
+                      <MaterialCommunityIcons name="lock-outline" size={14} color="#BBB" style={{ marginRight: 6 }} />
+                    )}
+                    <Text style={[
+                      styles.calculateButtonText,
+                      checkedPremium && !isPremium && styles.calculateButtonTextLocked,
+                    ]}>Calcular Km</Text>
+                    {checkedPremium && !isPremium && (
+                      <View style={styles.premiumBadgeInlineSmall}>
+                        <MaterialCommunityIcons name="crown" size={10} color="#000" />
+                        <Text style={styles.premiumBadgeInlineSmallText}>PREMIUM</Text>
+                      </View>
+                    )}
+                  </View>
                 )}
               </TouchableOpacity>
             </View>
@@ -728,11 +800,18 @@ export default function TravelPlanningScreen(props) {
           </View>
 
           <TouchableOpacity
-            style={styles.generateButton}
+            style={[styles.generateButton, generatingReport && { opacity: 0.7 }]}
             onPress={handleGenerateReport}
+            disabled={generatingReport}
           >
-            <MaterialIcons name="receipt" size={20} color="#FFF" style={{ marginRight: 8 }} />
-            <Text style={styles.generateButtonText}>Gerar Relatório</Text>
+            {generatingReport ? (
+              <ActivityIndicator size="small" color="#FFF" />
+            ) : (
+              <>
+                <MaterialIcons name="receipt" size={20} color="#FFF" style={{ marginRight: 8 }} />
+                <Text style={styles.generateButtonText}>Gerar Relatório</Text>
+              </>
+            )}
           </TouchableOpacity>
         </View>
 
@@ -747,7 +826,20 @@ export default function TravelPlanningScreen(props) {
 const styles = StyleSheet.create({
   container: {
     backgroundColor: '#ffffff',
-    flex: 1
+    flex: 1,
+    ...Platform.select({
+      web: {
+        position: 'absolute',
+        top: 0,
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: '100vh',
+        display: 'flex',
+        flexDirection: 'column',
+        overflow: 'hidden',
+      },
+    }),
   },
   header: {
     position: 'relative',
@@ -785,6 +877,9 @@ const styles = StyleSheet.create({
   },
   scrollView: {
     flex: 1,
+    ...Platform.select({
+      web: { overflowY: 'scroll' },
+    }),
   },
   content: {
     flexGrow: 1,
@@ -1007,10 +1102,37 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
+  calculateButtonLocked: {
+    borderColor: '#FFCF00',
+    borderWidth: 1.5,
+  },
+  calculateButtonContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
   calculateButtonText: {
     color: '#ffffff',
     fontSize: 14,
     fontWeight: '600',
+  },
+  calculateButtonTextLocked: {
+    color: '#BBB',
+  },
+  premiumBadgeInlineSmall: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFCF00',
+    paddingHorizontal: 5,
+    paddingVertical: 2,
+    borderRadius: 6,
+    marginLeft: 8,
+  },
+  premiumBadgeInlineSmallText: {
+    marginLeft: 2,
+    fontSize: 9,
+    fontWeight: '800',
+    color: '#000000',
+    letterSpacing: 0.2,
   },
   generateButton: {
     backgroundColor: '#2E2E2E',

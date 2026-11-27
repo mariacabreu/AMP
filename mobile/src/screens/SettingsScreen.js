@@ -4,6 +4,7 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import axios from 'axios';
 import { useFocusEffect } from '@react-navigation/native';
 import API_BASE_URL from '../api';
+import { withBillingAddress } from '../utils/billingAddress';
 import BottomNav from '../components/NavBar/BottomNav';
 import Header from '../components/Header/Header';
 import SectionCard from '../components/Settings/SectionCard';
@@ -58,11 +59,13 @@ const SettingsScreen = ({ navigation, route }) => {
     const [notifications, setNotifications] = useState([]);
     const [notificationCount, setNotificationCount] = useState(0);
     const [avatarUri, setAvatarUri] = useState(loggedUser?.avatar_url || null);
-    const [profileForm, setProfileForm] = useState({
-        full_name: loggedUser?.full_name || loggedUser?.name || '',
-        email: loggedUser?.email || '',
-        phone: loggedUser?.phone || ''
-    });
+    const [profileForm, setProfileForm] = useState(
+        withBillingAddress({
+            full_name: loggedUser?.full_name || loggedUser?.name || '',
+            email: loggedUser?.email || '',
+            phone: loggedUser?.phone || ''
+        }, loggedUser)
+    );
     const [savingProfile, setSavingProfile] = useState(false);
     const [isPremium, setIsPremium] = useState(!!loggedUser?.is_premium);
     const [planType, setPlanType] = useState(loggedUser?.plan_type || null);
@@ -103,11 +106,11 @@ const SettingsScreen = ({ navigation, route }) => {
             const statusRes = await axios.get(`${API_BASE_URL}/user/status/${userId}`);
             if (statusRes.data?.user) {
                 const u = statusRes.data.user;
-                setProfileForm({
+                setProfileForm(withBillingAddress({
                     full_name: u.full_name || u.name || '',
                     email: u.email || '',
                     phone: u.phone || ''
-                });
+                }, u));
                 setAvatarUri(u.avatar_url || null);
                 setIsPremium(!!u.is_premium);
                 setPlanType(u.plan_type || null);

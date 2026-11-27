@@ -23,6 +23,7 @@ import FuelScreen from './src/screens/FuelScreen';
 import ChecklistScreen from './src/screens/ChecklistScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import PremiumPlanScreen from './src/components/Premium/PremiumPlanScreen';
+import PremiumSettingsScreen from './src/components/Premium/PremiumSettingsScreen';
 import PaymentMethodsScreen from './src/components/Premium/PaymentMethodsScreen';
 import CreditPaymentScreen from './src/components/PaymentMethods/CreditPaymentScreen';
 import DebitPaymentScreen from './src/components/PaymentMethods/DebitPaymentScreen';
@@ -65,6 +66,7 @@ export default function App() {
           <Stack.Screen name="Checklist" component={ChecklistScreen} />
           <Stack.Screen name="Settings" component={SettingsScreen} />
           <Stack.Screen name="PremiumPlan" component={PremiumPlanScreen} />
+          <Stack.Screen name="PremiumSettings" component={PremiumSettingsScreen} />
           <Stack.Screen name="PaymentMethods" component={PaymentMethodsScreen} />
           <Stack.Screen name="CreditPayment" component={CreditPaymentScreen} />
           <Stack.Screen name="DebitPayment" component={DebitPaymentScreen} />

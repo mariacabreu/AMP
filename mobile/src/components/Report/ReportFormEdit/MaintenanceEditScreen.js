@@ -3,6 +3,7 @@ import { View, Text, Image, StyleSheet, TouchableOpacity, ScrollView, TextInput,
 import { MaterialCommunityIcons, Ionicons } from '@expo/vector-icons';
 import axios from 'axios';
 import API_BASE_URL from '../../../api';
+import { withBillingAddress, pickBillingAddress, billingAddressFromUser } from '../../../utils/billingAddress';
 import BottomNav from '../../NavBar/BottomNav';
 import Header from '../../Header/Header';
 
@@ -180,11 +181,11 @@ const MaintenanceEditScreen = ({ navigation, route }) => {
     user_name: loggedUser?.full_name || 'Usuário',
     is_premium: loggedUser?.is_premium || false,
   });
-  const [profileForm, setProfileForm] = useState({
+  const [profileForm, setProfileForm] = useState(withBillingAddress({
     full_name: loggedUser?.full_name || '',
     email: loggedUser?.email || '',
     phone: loggedUser?.phone || '',
-  });
+  }, loggedUser));
   const [avatarUri, setAvatarUri] = useState(loggedUser?.avatar_url || null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [notifications, setNotifications] = useState([]);
@@ -209,6 +210,7 @@ const MaintenanceEditScreen = ({ navigation, route }) => {
         const userResponse = await axios.get(`${API_BASE_URL}/user/${userId}`);
         isPremium = userResponse.data.is_premium;
         setPlanType(userResponse.data.plan_type || null);
+        setProfileForm((prev) => ({ ...prev, ...billingAddressFromUser(userResponse.data) }));
       } catch (err) {
         console.error('Error fetching user details:', err);
       }
@@ -257,6 +259,7 @@ const MaintenanceEditScreen = ({ navigation, route }) => {
         full_name: profileForm.full_name,
         email: profileForm.email,
         phone: profileForm.phone,
+        ...pickBillingAddress(profileForm),
       });
       setStatus((prev) => ({ ...prev, user_name: profileForm.full_name }));
     } catch (error) {

@@ -722,7 +722,17 @@ def get_vehicle_checklist(vehicle_id):
     vehicle = Vehicle.query.get(vehicle_id)
     if not vehicle:
         return jsonify({'error': 'Veículo não encontrado'}), 404
-        
+    checklist, current_km = _build_static_checklist(vehicle)
+    return jsonify({
+        'vehicle': f"{vehicle.brand} {vehicle.model}",
+        'mileage': current_km,
+        'checklist': checklist
+    }), 200
+
+
+def _build_static_checklist(vehicle):
+    """Retorna (checklist, quilometragem_atual) com os itens de manutenção preventiva pendentes."""
+    
     current_km = vehicle.mileage
     checklist = []
     item_id = 1
@@ -906,11 +916,8 @@ def get_vehicle_checklist(vehicle_id):
         'image_url': ''
     })
 
-    return jsonify({
-        'vehicle': f"{vehicle.brand} {vehicle.model}",
-        'mileage': current_km,
-        'checklist': checklist
-    }), 200
+    return checklist, current_km
+
 
 @app.route('/vehicle/maintenance', methods=['POST'])
 def save_maintenance():
@@ -1037,7 +1044,11 @@ def get_user_status(user_id):
     status = {
         'user': user.to_dict(),
         'vehicle': vehicle.to_dict() if vehicle else None,
-        'recommendation': "Nenhuma recomendação no momento."
+        'recommendation': "Nenhuma recomendação no momento.",
+        # Campos de assinatura no nível raiz (o frontend lê res.data.is_premium)
+        'is_premium': bool(user.is_premium),
+        'plan_type': user.plan_type,
+        'premium_expires_at': user.premium_expires_at,
     }
     
     if vehicle:
@@ -1085,6 +1096,13 @@ def get_or_update_user(user_id):
             user.reminder_frequency = data['reminder_frequency']
         if 'avatar' in data:
             user.avatar = data['avatar']
+
+        for field in (
+            'billing_cep', 'billing_street', 'billing_number',
+            'billing_neighborhood', 'billing_city', 'billing_state',
+        ):
+            if field in data:
+                setattr(user, field, data[field])
 
         db.session.commit()
         return jsonify({'message': 'Usuário atualizado com sucesso', 'user': user.to_dict()}), 200
@@ -1481,6 +1499,169 @@ def get_vehicle_checklist_ai(vehicle_id):
     except Exception as e:
         print(f"AI Checklist Error: {str(e)}. Falling back to static data.")
         return get_vehicle_checklist(vehicle_id)
+
+
+TRIP_STATUS_LABELS = {
+    'green': 'Viagem em segurança',
+    'orange': 'Viagem em alerta',
+    'red': 'Viagem de risco',
+    'black': 'Viagem deve ser reconsiderada',
+}
+
+
+def _build_pending_maintenance(pending_items):
+    """Nomes das peças pendentes do checklist preventivo (mesma informação da tela Checklist)."""
+    names = [i.get('name') for i in pending_items if i.get('name')]
+    return names or ['Nenhuma manutenção preventiva pendente no momento']
+
+
+def _fallback_trip_status(distance_km, pending_items, has_dtc):
+    """Heurística local de status da viagem (usada quando a IA não está disponível)."""
+    def _prio(item):
+        return str(item.get('priority', '')).upper()
+
+    urgent = [i for i in pending_items if 'URGENTE' in _prio(i)]
+    soon = [i for i in pending_items if _prio(i) in ('PRÓXIMOS 30 DIAS', 'PRÓXIMOS 60 DIAS')]
+
+    if has_dtc or len(urgent) >= 2:
+        level = 'black'
+    elif urgent:
+        level = 'red'
+    elif soon or distance_km >= 1500:
+        level = 'orange'
+    else:
+        level = 'green'
+
+    if level == 'green' and distance_km >= 1000:
+        level = 'orange'
+
+    return level, _build_pending_maintenance(pending_items)
+
+
+@app.route('/vehicle/trip-analysis/<int:vehicle_id>', methods=['POST'])
+def vehicle_trip_analysis(vehicle_id):
+    """Analisa se o veículo está apto para a viagem informada, com apoio da OpenAI."""
+    vehicle = Vehicle.query.get(vehicle_id)
+    if not vehicle:
+        return jsonify({'error': 'Veículo não encontrado'}), 404
+
+    data = request.get_json(silent=True) or {}
+    try:
+        distance_km = float(data.get('distance_km') or 0)
+    except (TypeError, ValueError):
+        distance_km = 0.0
+
+    # Peças trocadas (histórico recente)
+    history = vehicle.maintenance_history or []
+    replaced_txt = '\n'.join(
+        f"- {h.item} (última troca em {h.last_km} km" + (f", em {h.last_date}" if h.last_date else "") + ")"
+        for h in history[-12:]
+    ) or "- Nenhum registro de troca informado."
+
+    # Peças pendentes (reaproveita a lógica do checklist preventivo)
+    try:
+        pending_items, _ = _build_static_checklist(vehicle)
+    except Exception:
+        pending_items = []
+    pending_txt = '\n'.join(
+        f"- {i.get('name')} (prioridade: {i.get('priority') or 'não informada'})"
+        for i in pending_items
+    ) or "- Nenhuma pendência relevante identificada."
+
+    # Último scan OBD (códigos de falha)
+    last_scan = OBDScan.query.filter_by(vehicle_id=vehicle_id).order_by(OBDScan.id.desc()).first()
+    dtc_codes = (last_scan.dtc_codes or []) if last_scan else []
+    has_dtc = bool(dtc_codes)
+    obd_txt = ", ".join(
+        str(c.get('code') if isinstance(c, dict) else c) for c in dtc_codes
+    ) if has_dtc else "Nenhum código de falha registrado."
+
+    if not client:
+        level, _ = _fallback_trip_status(distance_km, pending_items, has_dtc)
+        return jsonify({
+            'status': level,
+            'label': TRIP_STATUS_LABELS[level],
+            'summary': 'Análise por heurística local (OpenAI indisponível).',
+            'maintenance': _build_pending_maintenance(pending_items),
+        }), 200
+
+    prompt = f"""
+    Você é um engenheiro mecânico automotivo sênior. Avalie se o veículo abaixo está APTO para percorrer a viagem informada, com foco em segurança e manutenção preventiva.
+
+    DADOS DO VEÍCULO:
+    - Marca: {vehicle.brand}
+    - Modelo: {vehicle.model}
+    - Ano: {vehicle.year}
+    - Motorização: {vehicle.engine_type}
+    - Transmissão: {vehicle.transmission}
+    - Combustível: {vehicle.fuel_type}
+    - Perfil de uso: {vehicle.usage_type}
+    - Quilometragem atual: {vehicle.mileage} km
+    - Última troca de óleo: {vehicle.last_oil_change} km
+    - Última troca de correia/corrente: {vehicle.last_belt_change} km
+    - Última troca de freios: {vehicle.last_brake_change} km
+
+    PEÇAS TROCADAS (histórico mais recente):
+    {replaced_txt}
+
+    PEÇAS PENDENTES / A TROCAR (checklist preventivo):
+    {pending_txt}
+
+    CÓDIGOS DE FALHA OBD RECENTES:
+    {obd_txt}
+
+    DISTÂNCIA DA VIAGEM: {distance_km:.1f} km
+
+    INSTRUÇÕES:
+    1. Analise se cada peça pendente precisa NECESSARIAMENTE ser trocada antes desta viagem ou se pode aguardar.
+    2. Considere o ano, a quilometragem e o desgaste acumulado desde as últimas trocas.
+    3. Defina UM status final entre:
+       - "green"  -> Viagem em segurança (pode percorrer a quilometragem estimada sem maiores problemas)
+       - "orange" -> Viagem em alerta (pode apresentar falhas durante o percurso)
+       - "red"    -> Viagem de risco (não apropriado para percorrer essa quilometragem)
+       - "black"  -> Viagem deve ser reconsiderada (não apropriado para percorrer essa quilometragem)
+    4. Gere a lista de manutenções preventivas recomendadas, coerentes com o estado real do carro (priorize as pendências críticas).
+
+    Retorne APENAS um JSON no formato:
+    {{
+        "status": "green|orange|red|black",
+        "summary": "Explicação curta e objetiva (1-2 frases) do porquê deste status.",
+        "maintenance": ["Item de manutenção 1", "Item de manutenção 2"]
+    }}
+    """
+
+    try:
+        response = client.chat.completions.create(
+            model="gpt-4o",
+            messages=[
+                {"role": "system", "content": "Você é um engenheiro mecânico sênior especialista em segurança veicular e manutenção preventiva."},
+                {"role": "user", "content": prompt},
+            ],
+            response_format={"type": "json_object"},
+        )
+        ai_data = json.loads(response.choices[0].message.content)
+
+        level = str(ai_data.get('status', 'green')).strip().lower()
+        if level not in TRIP_STATUS_LABELS:
+            level = 'green'
+
+        maintenance = _build_pending_maintenance(pending_items)
+
+        return jsonify({
+            'status': level,
+            'label': TRIP_STATUS_LABELS[level],
+            'summary': ai_data.get('summary') or '',
+            'maintenance': maintenance,
+        }), 200
+    except Exception as e:
+        print(f"AI Trip Analysis Error: {str(e)}. Falling back to heuristic.")
+        level, _ = _fallback_trip_status(distance_km, pending_items, has_dtc)
+        return jsonify({
+            'status': level,
+            'label': TRIP_STATUS_LABELS[level],
+            'summary': 'Análise por heurística local (falha na IA).',
+            'maintenance': _build_pending_maintenance(pending_items),
+        }), 200
 
 
 @app.route('/vehicle/maintenance-tips/<int:vehicle_id>', methods=['GET'])

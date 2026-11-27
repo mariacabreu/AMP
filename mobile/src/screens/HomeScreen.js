@@ -4,6 +4,7 @@ import * as ImagePicker from 'expo-image-picker';
 import axios from 'axios';
 import { useFocusEffect } from '@react-navigation/native';
 import API_BASE_URL from '../api';
+import { withBillingAddress, pickBillingAddress, billingAddressFromUser } from '../utils/billingAddress';
 import BottomNav from '../components/NavBar/BottomNav';
 import Header from '../components/Header/Header';
 import WelcomeBanner from '../components/Home/WelcomeBanner';
@@ -23,11 +24,13 @@ const HomeScreen = ({ navigation, route }) => {
     is_premium: loggedUser?.is_premium || false
   });
 
-  const [profileForm, setProfileForm] = useState({
-    full_name: loggedUser?.full_name || '',
-    email: loggedUser?.email || '',
-    phone: loggedUser?.phone || '',
-  });
+  const [profileForm, setProfileForm] = useState(
+    withBillingAddress({
+      full_name: loggedUser?.full_name || '',
+      email: loggedUser?.email || '',
+      phone: loggedUser?.phone || '',
+    }, loggedUser)
+  );
   const [avatarUri, setAvatarUri] = useState(loggedUser?.avatar_url || null);
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -100,6 +103,8 @@ const HomeScreen = ({ navigation, route }) => {
         isPremium = userResponse.data.is_premium;
         setPlanType(userResponse.data.plan_type || null);
         setPremiumExpiresAt(userResponse.data.premium_expires_at || loggedUser?.premium_expires_at || null);
+        // Mantém o endereço de cobrança sincronizado com o que está salvo no perfil
+        setProfileForm((prev) => ({ ...prev, ...billingAddressFromUser(userResponse.data) }));
       } catch (err) {
         console.error('Error fetching user details:', err);
       }
@@ -235,6 +240,7 @@ const HomeScreen = ({ navigation, route }) => {
         full_name: profileForm.full_name,
         email: profileForm.email,
         phone: profileForm.phone,
+        ...pickBillingAddress(profileForm),
       };
 
       if (avatarUri) {
@@ -336,27 +342,24 @@ const HomeScreen = ({ navigation, route }) => {
         <WelcomeBanner userName={status.user_name} recommendation={status.recommendation} />
 
         <DashboardGrid
-          onPressOBD={() =>
-            !status.is_premium
-              ? navigation.navigate('VehicleCompatibility', { user: loggedUser, vehicle: status.vehicle })
-              : navigation.navigate('OBD', { user: loggedUser })
-          }
+          onPressOBD={() => navigation.navigate('OBD', { user: loggedUser })}
           onPressTravelPlanning={() => navigation.navigate('TravelPlanning', { user: loggedUser })}
           onPressVehicleEditScreen={() => navigation.navigate('VehicleEditScreen', { user: loggedUser })}
-          onPressMaintenanceTips={
-            status.is_premium
-              ? () => navigation.navigate('MaintenanceTips', { user: loggedUser })
-              : handlePremiumButton
-          }
+          onPressMaintenanceTips={() => navigation.navigate('MaintenanceTips', { user: loggedUser })}
           OBDHistory={
             status.is_premium
               ? () => navigation.navigate('OBDHistory', { user: loggedUser })
-              : handlePremiumButton
+              : () => navigation.navigate('PremiumPlan', {
+                user: loggedUser,
+                fromFeature: 'Informações OBD (Histórico)'
+              })
           }
           onPressTripHistory={() => navigation.navigate('TripHistory', { user: loggedUser })}
           onPressCompatibility={() =>
             navigation.navigate('VehicleCompatibility', { user: loggedUser, vehicle: status.vehicle })
           }
+          isPremium={status.is_premium}
+          premiumFeatureKeys={['OBD', 'TravelPlanning', 'OBDHistory']}
         />
 
         <View style={styles.emptySpace} />

@@ -190,7 +190,7 @@ def _build_auto_recurring(plan_type, billing_day, installments=1):
 
 
 def _get_or_create_mp_customer(user):
-    sdk, access = _ensure_sdk()
+    sdk = _get_mp_sdk()
     if sdk is None:
         return None, 'SDK Mercado Pago não disponível'
     if user.mp_customer_id:
@@ -223,6 +223,95 @@ def _get_or_create_mp_customer(user):
         return None, f'{msg} (status={status_mp})'
     except Exception as e:
         return None, f'Exceção customer MP: {str(e)}'
+
+
+def _sync_customer_cards(user, customer_id):
+    """Sincroniza os cartões salvos no customer do Mercado Pago para a tabela SavedCard.
+
+    O Mercado Pago salva o cartão no customer automaticamente quando um pagamento é
+    criado com o payer.id (customer) e o token do cartão. Esta função lê a lista de
+    cartões do customer e faz upsert dos registros locais (sem duplicar por mp_card_id).
+    """
+    if not customer_id:
+        return []
+    sdk = _get_mp_sdk()
+    if sdk is None:
+        return []
+    try:
+        resp = sdk.card().list_all(customer_id)
+        try:
+            status_mp = int(resp.get('status') or 0)
+        except (TypeError, ValueError):
+            status_mp = 0
+        if status_mp >= 400:
+            return []
+        cards = resp.get('response') or []
+        if not isinstance(cards, list):
+            return []
+    except Exception as e:
+        print(f"[MP Card] Falha ao listar cartões do customer {customer_id}: {e}")
+        return []
+
+    has_default = SavedCard.query.filter_by(user_id=user.id, is_default=True).first() is not None
+    saved = []
+    for c in cards:
+        if not isinstance(c, dict):
+            continue
+        mp_card_id = c.get('id')
+        if not mp_card_id:
+            continue
+        mp_card_id = str(mp_card_id)
+
+        def _to_int(v):
+            try:
+                return int(v) if v is not None else None
+            except (TypeError, ValueError):
+                return None
+
+        cardholder = c.get('cardholder')
+        holder = cardholder.get('name') if isinstance(cardholder, dict) else None
+        pm = c.get('payment_method')
+        brand = pm.get('id') if isinstance(pm, dict) else (c.get('payment_method_id') or None)
+        last4 = c.get('last_four_digits') or c.get('last_four_digit')
+        exp_month = _to_int(c.get('expiration_month'))
+        exp_year = _to_int(c.get('expiration_year'))
+
+        existing = SavedCard.query.filter_by(user_id=user.id, mp_card_id=mp_card_id).first()
+        if existing:
+            existing.mp_customer_id = customer_id
+            existing.card_brand = brand or existing.card_brand
+            existing.card_last_four_digits = last4 or existing.card_last_four_digits
+            existing.expiration_month = exp_month or existing.expiration_month
+            existing.expiration_year = exp_year or existing.expiration_year
+            existing.cardholder_name = holder or existing.cardholder_name
+            existing.updated_at = _now_iso()
+            saved.append(existing)
+        else:
+            new_card = SavedCard(
+                user_id=user.id,
+                mp_customer_id=customer_id,
+                mp_card_id=mp_card_id,
+                card_brand=brand,
+                card_last_four_digits=last4,
+                expiration_month=exp_month,
+                expiration_year=exp_year,
+                cardholder_name=holder,
+                is_default=not has_default,
+                created_at=_now_iso(),
+                updated_at=_now_iso(),
+            )
+            db.session.add(new_card)
+            has_default = True
+            saved.append(new_card)
+
+    if saved:
+        try:
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            print(f"[MP Card] Falha ao persistir cartões sincronizados: {e}")
+            return []
+    return saved
 
 
 def _upsert_invoice(payment_resp, subscription, status_hint=None):
@@ -1671,6 +1760,16 @@ def process_card_payment():
             },
         }), 200
 
+    # Obtém/cria o customer no Mercado Pago para permitir salvar o cartão automaticamente
+    customer_id = None
+    try:
+        customer_id, _cust_err = _get_or_create_mp_customer(user)
+        if _cust_err:
+            print(f"[MP Customer] Aviso: {_cust_err}")
+    except Exception as _ce:
+        print(f"[MP Customer] Exceção ao obter/criar customer: {_ce}")
+        customer_id = None
+
     description = f"AMP Premium - Plano {data['plan_type']} - via Cartão Nativo"
     external_reference = (
         f"amp-card-user-{data['user_id']}-plan-{data['plan_type']}-"
@@ -1709,6 +1808,9 @@ def process_card_payment():
     notification_url = _build_notification_url(request)
     if notification_url:
         body["notification_url"] = notification_url
+
+    if customer_id:
+        body["payer"]["id"] = str(customer_id)
 
     if data['issuer_id'] and str(data['issuer_id']).isdigit():
         body["issuer_id"] = str(data['issuer_id'])
@@ -1823,6 +1925,11 @@ def process_card_payment():
                     _activate_user_premium(user, data['plan_type'], expires_at=expires)
                 except Exception as act_e:
                     print(f"Aviso: Não foi possível ativar premium no fallback sandbox: {str(act_e)}")
+                if (sub.renewal_mode or 'auto') == 'auto' and customer_id:
+                    try:
+                        _sync_customer_cards(user, customer_id)
+                    except Exception as _sync_e:
+                        print(f"[MP Card] Falha ao sincronizar cartões: {_sync_e}")
                 db.session.commit()
                 return jsonify({
                     'ok': True,
@@ -1952,6 +2059,11 @@ def process_card_payment():
                     _activate_user_premium(user, data['plan_type'], expires_at=expires)
                 except Exception as e:
                     print(f"Aviso: Não foi possível ativar premium após pagamento aprovado: {str(e)}")
+            if (sub.renewal_mode or 'auto') == 'auto' and customer_id:
+                try:
+                    _sync_customer_cards(user, customer_id)
+                except Exception as _sync_e:
+                    print(f"[MP Card] Falha ao sincronizar cartões: {_sync_e}")
             final_resp['user'] = {
                 'id': user.id,
                 'is_premium': bool(user.is_premium),
@@ -2009,3 +2121,131 @@ def process_card_payment():
             'warnings': field_warnings,
             'raw_error': raw_msg,
         }), 500
+
+
+@payment_bp.route('/payment/user/<int:user_id>/cards', methods=['GET'])
+def get_user_cards(user_id):
+    user = User.query.get(user_id)
+    if not user:
+        return jsonify({'error': 'Usuário não encontrado'}), 404
+    cards = SavedCard.query.filter_by(user_id=user_id).order_by(SavedCard.is_default.desc(), SavedCard.id.desc()).all()
+    return jsonify({
+        'cards': [c.to_dict() for c in cards],
+        'total': len(cards),
+    }), 200
+
+
+@payment_bp.route('/payment/card/<int:card_id>/default', methods=['PATCH', 'POST'])
+def set_card_as_default(card_id):
+    card = SavedCard.query.get(card_id)
+    if not card:
+        return jsonify({'error': 'Cartão não encontrado'}), 404
+
+    SavedCard.query.filter_by(user_id=card.user_id).update({'is_default': False})
+    card.is_default = True
+    card.updated_at = _now_iso()
+
+    sub = Subscription.query.filter_by(user_id=card.user_id).order_by(Subscription.id.desc()).first()
+    if sub and card.mp_card_id:
+        sub.default_mp_card_id = card.mp_card_id
+        sub.updated_at = _now_iso()
+
+    try:
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+    return jsonify({'ok': True, 'card_id': card.id, 'is_default': True}), 200
+
+
+@payment_bp.route('/payment/card/<int:card_id>', methods=['DELETE'])
+def delete_saved_card(card_id):
+    card = SavedCard.query.get(card_id)
+    if not card:
+        return jsonify({'error': 'Cartão não encontrado'}), 404
+
+    was_default = bool(card.is_default)
+    user_id = card.user_id
+    db.session.delete(card)
+
+    if was_default:
+        next_card = SavedCard.query.filter_by(user_id=user_id).order_by(SavedCard.id.desc()).first()
+        if next_card:
+            next_card.is_default = True
+            sub = Subscription.query.filter_by(user_id=user_id).order_by(Subscription.id.desc()).first()
+            if sub and next_card.mp_card_id:
+                sub.default_mp_card_id = next_card.mp_card_id
+                sub.updated_at = _now_iso()
+
+    try:
+        db.session.commit()
+    except Exception as e:
+        db.session.rollback()
+        return jsonify({'error': str(e)}), 500
+
+    return jsonify({'ok': True, 'deleted_card_id': card_id}), 200
+
+
+@payment_bp.route('/payment/user/<int:user_id>/invoices', methods=['GET'])
+def get_user_invoices(user_id):
+    user = User.query.get(user_id)
+    if not user:
+        return jsonify({'error': 'Usuário não encontrado'}), 404
+    invoices = Invoice.query.filter_by(user_id=user_id).order_by(Invoice.id.desc()).all()
+    return jsonify({
+        'invoices': [inv.to_dict() for inv in invoices],
+        'total': len(invoices),
+    }), 200
+
+
+@payment_bp.route('/payment/subscription/<subscription_id>', methods=['PATCH', 'PUT'])
+def update_subscription(subscription_id):
+    data = request.json or {}
+    sub = Subscription.query.get(int(subscription_id) if str(subscription_id).isdigit() else None)
+    if not sub and isinstance(subscription_id, str):
+        sub = Subscription.query.filter_by(mp_preapproval_id=subscription_id).first()
+    if not sub:
+        return jsonify({'error': 'Assinatura não encontrada'}), 404
+
+    changed = False
+
+    if 'billing_day' in data and data['billing_day'] is not None:
+        try:
+            day = int(data['billing_day'])
+        except (TypeError, ValueError):
+            return jsonify({'error': 'billing_day deve ser um número inteiro entre 1 e 28'}), 400
+        if day < 1 or day > 28:
+            return jsonify({'error': 'billing_day deve estar entre 1 e 28'}), 400
+        sub.billing_day = day
+        try:
+            sub.next_payment_date = _calc_next_payment_date(sub.plan_type, day, start_iso=None)
+        except Exception:
+            pass
+        changed = True
+
+    if 'renewal_mode' in data and data['renewal_mode'] is not None:
+        mode = str(data['renewal_mode']).lower()
+        if mode not in ('auto', 'manual'):
+            return jsonify({'error': 'renewal_mode deve ser "auto" ou "manual"'}), 400
+        sub.renewal_mode = mode
+        changed = True
+
+    if 'default_mp_card_id' in data and data['default_mp_card_id']:
+        sub.default_mp_card_id = str(data['default_mp_card_id'])
+        card = SavedCard.query.filter_by(user_id=sub.user_id, mp_card_id=sub.default_mp_card_id).first()
+        if card and not card.is_default:
+            SavedCard.query.filter_by(user_id=sub.user_id).update({'is_default': False})
+            card.is_default = True
+            card.updated_at = _now_iso()
+        changed = True
+
+    if changed:
+        sub.updated_at = _now_iso()
+        try:
+            db.session.commit()
+        except Exception as e:
+            db.session.rollback()
+            return jsonify({'error': str(e)}), 500
+
+    return jsonify({'ok': True, 'subscription': sub.to_dict()}), 200

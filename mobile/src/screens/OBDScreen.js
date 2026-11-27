@@ -17,6 +17,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import API_BASE_URL from '../api';
 import BottomNav from '../components/NavBar/BottomNav';
 import AMPAlertModal from '../components/Common/AMPAlertModal';
+import PremiumGate from '../components/Premium/PremiumGate';
 
 const OBD_CONNECTION_OPTIONS = {
   connectorType: 'rfcomm',
@@ -66,6 +67,8 @@ const BluetoothClassic = (() => {
 
 const OBDScreen = ({ navigation, route }) => {
   const loggedUser = route.params?.user;
+  const [isPremium, setIsPremium] = useState(true);
+  const [checkedPremium, setCheckedPremium] = useState(false);
   const [isConnected, setIsConnected] = useState(false);
   const [isScanning, setIsScanning] = useState(false);
   const [deviceList, setDeviceList] = useState([]);
@@ -135,11 +138,14 @@ const OBDScreen = ({ navigation, route }) => {
     try {
       const userId = loggedUser?.id || 1;
       const response = await axios.get(`${API_BASE_URL}/user/status/${userId}`);
+      setIsPremium(Boolean(response.data?.is_premium));
+      setCheckedPremium(true);
       if (response.data.vehicle) {
         setVehicle(response.data.vehicle);
       }
     } catch (error) {
       console.error('Erro ao buscar dados do veículo:', error);
+      setCheckedPremium(true);
     }
   };
 
@@ -713,6 +719,14 @@ const OBDScreen = ({ navigation, route }) => {
   };
 
   const handleScanDevices = async () => {
+    if (checkedPremium && !isPremium) {
+      navigation.navigate('PremiumPlan', {
+        user: loggedUser,
+        fromFeature: 'Conectar Scanner OBD (Bluetooth)',
+      });
+      return;
+    }
+
     if (Platform.OS !== 'android') {
       setAlertModalData({
         type: 'info',
@@ -989,12 +1003,28 @@ const OBDScreen = ({ navigation, route }) => {
 
         {!showDashboard && (
           <View style={styles.buttonsRow}>
-            <TouchableOpacity style={styles.connectButton} onPress={handleScanDevices}>
-              <MaterialCommunityIcons name="bluetooth-connect" size={22} color="#FFCF00" />
+            <TouchableOpacity
+              style={[
+                styles.connectButton,
+                checkedPremium && !isPremium && styles.connectButtonLocked,
+              ]}
+              onPress={handleScanDevices}
+            >
+              <MaterialCommunityIcons
+                name={checkedPremium && !isPremium ? 'lock-outline' : 'bluetooth-connect'}
+                size={22}
+                color={checkedPremium && !isPremium ? '#BBB' : '#FFCF00'}
+              />
               <Text style={styles.connectButtonText}>
                 CONECTAR
                 <Text style={styles.connectButtonSubText}> OBD</Text>
               </Text>
+              {checkedPremium && !isPremium && (
+                <View style={styles.premiumBadgeInline}>
+                  <MaterialCommunityIcons name="crown" size={11} color="#000" />
+                  <Text style={styles.premiumBadgeInlineText}>PREMIUM</Text>
+                </View>
+              )}
             </TouchableOpacity>
           </View>
         )}
@@ -1569,8 +1599,10 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 5,
     borderWidth: 1,
-    borderColor: '#3A3A3A',
-    height: 56
+  },
+  connectButtonLocked: {
+    borderColor: '#FFCF00',
+    borderWidth: 1.5,
   },
   connectButtonText: {
     color: '#FFFFFF',
@@ -1585,6 +1617,22 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: 'bold',
     fontFamily: 'Inter, sans-serif'
+  },
+  premiumBadgeInline: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#FFCF00',
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+    borderRadius: 8,
+    marginLeft: 12,
+  },
+  premiumBadgeInlineText: {
+    marginLeft: 3,
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#000000',
+    letterSpacing: 0.3,
   },
   dashboardContainer: {
     width: '100%'

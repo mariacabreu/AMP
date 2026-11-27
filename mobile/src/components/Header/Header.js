@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, Image, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { Ionicons, FontAwesome5 } from '@expo/vector-icons';
+import { Ionicons, FontAwesome5, MaterialCommunityIcons } from '@expo/vector-icons';
 import NotificationsModal from './NotificationsModal';
 import ProfileModal from './ProfileModal';
 
@@ -21,6 +21,7 @@ const Header = ({
   logoSource = require('../../assets/logo.png'),
   onLeftIconPress,
   onRightIconPress,
+  onPremiumPress,
   leftIcon,
   rightIcon,
   notifications,
@@ -63,6 +64,16 @@ const Header = ({
       return;
     }
     setProfileVisible(true);
+  };
+
+  const handlePremiumPress = () => {
+    if (onPremiumPress) {
+      onPremiumPress();
+      return;
+    }
+    if (navigation && loggedUser) {
+      navigation.navigate('PremiumSettings', { user: loggedUser });
+    }
   };
 
   const renderBellIcon = () => {
@@ -128,6 +139,22 @@ const Header = ({
                   {safeCount > 99 ? '99+' : safeCount > 9 ? '9+' : safeCount}
                 </Text>
               </View>
+            )}
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.iconButton}
+            onPress={handlePremiumPress}
+            activeOpacity={0.7}
+            hitSlop={{ top: 10, right: 10, bottom: 10, left: 10 }}
+          >
+            <MaterialCommunityIcons
+              name={isPremium ? 'crown' : 'crown-outline'}
+              size={26}
+              color={isPremium ? '#FFCF00' : '#888888'}
+            />
+            {isPremium && (
+              <View style={styles.premiumBadge} />
             )}
           </TouchableOpacity>
 
@@ -232,6 +259,29 @@ const styles = StyleSheet.create({
     width: 34,
     height: 34,
     borderRadius: 17
+  },
+  crownIconWrap: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: '#F5F5F5',
+    alignItems: 'center',
+    justifyContent: 'center',
+    position: 'relative',
+  },
+  crownIconWrapActive: {
+    backgroundColor: '#FFF8E1',
+  },
+  premiumBadge: {
+    position: 'absolute',
+    top: -2,
+    right: -8,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
+    backgroundColor: '#FFCF00',
+    borderWidth: 1.5,
+    borderColor: '#FFFFFF',
   }
 });
 

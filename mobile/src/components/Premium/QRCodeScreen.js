@@ -77,6 +77,51 @@ const _extractBackendError = (error) => {
   return pieces.join('\n') || 'Verifique sua conexão e tente novamente.';
 };
 
+const _getPaymentMethodMeta = (paymentType = 'pix') => {
+  const isDebit = paymentType === 'debit_card';
+  const isCredit = paymentType === 'credit_card';
+  if (isDebit) {
+    return {
+      label: 'cartão de débito',
+      screenTitle: 'STATUS DO CARTÃO',
+      infoTitle: 'Pagamento com cartão de débito',
+      infoSubtitle: 'Seu pagamento foi enviado ao Mercado Pago. Se a cobrança já apareceu no banco, toque em "Verificar status do pagamento".',
+      primaryButton: 'Verificar status do pagamento',
+      confirmTitle: 'Pagamento no débito concluído?',
+      confirmText: 'Você já autorizou o pagamento no cartão de débito?\n\nAo confirmar, vamos consultar o status no Mercado Pago.',
+      confirmButton: 'Sim, verificar status',
+      emptyTitle: 'Pagamento no débito enviado',
+      emptySubtitle: 'Acompanhe a aprovação do cartão e atualize o status quando quiser.',
+    };
+  }
+  if (isCredit) {
+    return {
+      label: 'cartão de crédito',
+      screenTitle: 'STATUS DO CARTÃO',
+      infoTitle: 'Pagamento com cartão de crédito',
+      infoSubtitle: 'Seu pagamento foi enviado ao Mercado Pago. Se a cobrança já apareceu no cartão, toque em "Verificar status do pagamento".',
+      primaryButton: 'Verificar status do pagamento',
+      confirmTitle: 'Pagamento no crédito concluído?',
+      confirmText: 'Você já concluiu o pagamento no cartão de crédito?\n\nAo confirmar, vamos consultar o status no Mercado Pago.',
+      confirmButton: 'Sim, verificar status',
+      emptyTitle: 'Pagamento no crédito enviado',
+      emptySubtitle: 'Acompanhe a confirmação do cartão e atualize o status quando quiser.',
+    };
+  }
+  return {
+    label: 'PIX',
+    screenTitle: 'ÁREA PIX',
+    infoTitle: 'Pagar com PIX é Rápido, Fácil e Seguro',
+    infoSubtitle: 'Escaneie o QR Code no app do seu banco ou copie a chave PIX "Copia e Cola" abaixo.',
+    primaryButton: 'Já concluí o pagamento',
+    confirmTitle: 'Pagamento Concluído?',
+    confirmText: 'Você já concluiu o pagamento via PIX no seu banco?\n\nAo confirmar, iremos verificar automaticamente a aprovação junto ao Mercado Pago.',
+    confirmButton: 'Sim, Concluí',
+    emptyTitle: 'Link indisponível no momento',
+    emptySubtitle: 'Toque para simular pagamento em modo demo',
+  };
+};
+
 const QRCodeScreen = ({ navigation, route }) => {
   const loggedUser = route.params?.user || { id: 1, full_name: 'Demo User', email: 'demo@amp.com' };
   const planType = route.params?.planType || 'mensal';
@@ -84,6 +129,8 @@ const QRCodeScreen = ({ navigation, route }) => {
   const subscriptionId = route.params?.subscriptionId || null;
   const sandboxFallback = route.params?.sandboxFallback || false;
   const fromCardPayment = route.params?.fromCardPayment || false;
+  const paymentType = route.params?.paymentType || (fromCardPayment ? 'credit_card' : 'pix');
+  const paymentMeta = _getPaymentMethodMeta(paymentType);
 
   useEffect(() => {
     if (fromCardPayment && subscriptionId) {
@@ -104,6 +151,7 @@ const QRCodeScreen = ({ navigation, route }) => {
     message: '',
     confirmButtonText: 'Ok',
     onConfirm: () => setAlertModalVisible(false),
+    onCancel: () => setAlertModalVisible(false),
   });
 
   const showAlert = (type, title, message, onConfirm) => {
@@ -111,6 +159,7 @@ const QRCodeScreen = ({ navigation, route }) => {
       type, title, message,
       confirmButtonText: 'Ok',
       onConfirm: onConfirm || (() => setAlertModalVisible(false)),
+      onCancel: () => setAlertModalVisible(false),
     });
     setAlertModalVisible(true);
   };
@@ -150,6 +199,10 @@ const QRCodeScreen = ({ navigation, route }) => {
   };
 
   const handleCopyPix = async () => {
+    if (fromCardPayment) {
+      setShowPaymentModal(true);
+      return;
+    }
     if (!pixUrl) {
       setShowPaymentModal(true);
       return;
@@ -309,18 +362,18 @@ const QRCodeScreen = ({ navigation, route }) => {
             <TouchableOpacity onPress={() => navigation.goBack()} style={styles.backButton}>
               <Ionicons name="arrow-back" size={24} color="#000" />
             </TouchableOpacity>
-            <Text style={styles.screenTitle}>ÁREA PIX</Text>
+            <Text style={styles.screenTitle}>{paymentMeta.screenTitle}</Text>
           </View>
           
           <View style={styles.infoBox}>
-            <Text style={styles.infoTitle}>Pagar com PIX é Rápido, Fácil e Seguro</Text>
+            <Text style={styles.infoTitle}>{paymentMeta.infoTitle}</Text>
             <Text style={styles.infoSubtitle}>
-              Escaneie o QR Code no app do seu banco ou copie a chave PIX "Copia e Cola" abaixo.
+              {paymentMeta.infoSubtitle}
             </Text>
           </View>
 
           <View style={styles.qrContainer}>
-            {pixUrl ? (
+            {pixUrl && !fromCardPayment ? (
               <View style={styles.qrCodeWrapper}>
                 <View style={styles.qrBorder}>
                   <Image
@@ -341,9 +394,9 @@ const QRCodeScreen = ({ navigation, route }) => {
               </View>
             ) : (
               <TouchableOpacity style={styles.checkoutCard} onPress={() => setShowPaymentModal(true)} activeOpacity={0.85}>
-                <MaterialCommunityIcons name="qrcode-scan" size={52} color="#999" />
-                <Text style={[styles.checkoutCardTitle, { color: '#666' }]}>Link indisponível no momento</Text>
-                <Text style={styles.checkoutCardSub}>Toque para simular pagamento em modo demo</Text>
+                <MaterialCommunityIcons name={fromCardPayment ? 'credit-card-check-outline' : 'qrcode-scan'} size={52} color="#999" />
+                <Text style={[styles.checkoutCardTitle, { color: '#666' }]}>{paymentMeta.emptyTitle}</Text>
+                <Text style={styles.checkoutCardSub}>{paymentMeta.emptySubtitle}</Text>
               </TouchableOpacity>
             )}
           </View>
@@ -353,13 +406,22 @@ const QRCodeScreen = ({ navigation, route }) => {
             onPress={handleCopyPix}
             activeOpacity={0.8}
           >
-            <MaterialCommunityIcons name={copied ? 'check-bold' : 'content-copy'} size={22} color="#FFFFFF" style={{ marginRight: 10 }} />
+            <MaterialCommunityIcons
+              name={fromCardPayment ? 'card-search-outline' : copied ? 'check-bold' : 'content-copy'}
+              size={22}
+              color="#FFFFFF"
+              style={{ marginRight: 10 }}
+            />
             <Text style={styles.copyBtnText}>
-              {pixUrl ? (copied ? 'Chave PIX copiada!' : 'Copiar Chave PIX (Copia e Cola)') : 'Simular pagamento (demo)'}
+              {fromCardPayment
+                ? paymentMeta.primaryButton
+                : pixUrl
+                  ? (copied ? 'Chave PIX copiada!' : 'Copiar Chave PIX (Copia e Cola)')
+                  : 'Simular pagamento (demo)'}
             </Text>
           </TouchableOpacity>
 
-          {pixUrl ? (
+          {pixUrl && !fromCardPayment ? (
             <View style={styles.pixCodeBox}>
               <Text style={styles.pixCodeLabel}>Código PIX Copia e Cola:</Text>
               <Text style={styles.pixCodeText} numberOfLines={5}>
@@ -390,7 +452,7 @@ const QRCodeScreen = ({ navigation, route }) => {
             ) : (
               <>
                 <MaterialCommunityIcons name="check-circle-outline" size={22} color="#FFFFFF" style={{ marginRight: 10 }} />
-                <Text style={styles.doneBtnText}>Já concluí o pagamento</Text>
+                <Text style={styles.doneBtnText}>{paymentMeta.primaryButton}</Text>
               </>
             )}
           </TouchableOpacity>
@@ -415,18 +477,20 @@ const QRCodeScreen = ({ navigation, route }) => {
       >
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
-            <Text style={styles.modalTitle}>Pagamento Concluído?</Text>
+            <Text style={styles.modalTitle}>{paymentMeta.confirmTitle}</Text>
             <Text style={styles.modalText}>
-              {pixUrl
-                ? 'Você já concluiu o pagamento via PIX no seu banco?\n\nAo confirmar, iremos verificar automaticamente a aprovação junto ao Mercado Pago.'
-                : 'Modo demo ativo. Simular pagamento e ativar Premium?'}
+              {fromCardPayment
+                ? paymentMeta.confirmText
+                : pixUrl
+                  ? paymentMeta.confirmText
+                  : 'Modo demo ativo. Simular pagamento e ativar Premium?'}
             </Text>
             <View style={styles.modalButtons}>
               <TouchableOpacity style={[styles.modalButton, styles.cancelButton]} onPress={handlePaymentCancel}>
                 <Text style={styles.cancelButtonText}>Ainda Não</Text>
               </TouchableOpacity>
               <TouchableOpacity style={[styles.modalButton, styles.confirmButton]} onPress={handlePaymentConfirm}>
-                <Text style={styles.confirmButtonText}>Sim, Concluí</Text>
+                <Text style={styles.confirmButtonText}>{fromCardPayment || pixUrl ? paymentMeta.confirmButton : 'Sim, Concluí'}</Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -447,6 +511,7 @@ const QRCodeScreen = ({ navigation, route }) => {
         message={alertModalData.message}
         confirmButtonText={alertModalData.confirmButtonText}
         onConfirm={alertModalData.onConfirm}
+        onCancel={alertModalData.onCancel}
       />
     </View>
   );

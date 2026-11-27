@@ -14,6 +14,14 @@ class User(db.Model):
     avatar = db.Column(db.Text, nullable=True)
     mp_customer_id = db.Column(db.String(80), nullable=True, index=True)
 
+    # Endereço de cobrança (usado no pagamento com cartão e editável no Perfil)
+    billing_cep = db.Column(db.String(10), nullable=True)
+    billing_street = db.Column(db.String(150), nullable=True)
+    billing_number = db.Column(db.String(20), nullable=True)
+    billing_neighborhood = db.Column(db.String(100), nullable=True)
+    billing_city = db.Column(db.String(100), nullable=True)
+    billing_state = db.Column(db.String(2), nullable=True)
+
     notifications_enabled = db.Column(db.Boolean, default=True)
     notif_maintenance = db.Column(db.Boolean, default=True)
     notif_obd = db.Column(db.Boolean, default=True)
@@ -41,6 +49,12 @@ class User(db.Model):
             'full_name': self.full_name,
             'email': self.email,
             'phone': self.phone,
+            'billing_cep': self.billing_cep,
+            'billing_street': self.billing_street,
+            'billing_number': self.billing_number,
+            'billing_neighborhood': self.billing_neighborhood,
+            'billing_city': self.billing_city,
+            'billing_state': self.billing_state,
             'is_premium': self.is_premium,
             'plan_type': self.plan_type,
             'premium_expires_at': self.premium_expires_at,

@@ -3,6 +3,7 @@ import {
   View,
   Text,
   TouchableOpacity,
+  ScrollView,
   StyleSheet,
   Platform,
   Modal,
@@ -38,10 +39,8 @@ const AMPAlertModal = ({
   isLoading = false,
 }) => {
   const { t } = useLanguage();
-  const defaultConfirm = type === 'confirm' ? t('confirm') : type === 'error' ? t('ok') : type === 'warning' ? t('ok') : t('ok');
-  const resolvedConfirm = confirmButtonText ?? defaultConfirm;
-  const resolvedCancel = cancelButtonText ?? t('cancel');
   if (!visible) return null;
+  const hasLongMessage = String(message || '').length > 140 || String(message || '').includes('\n');
 
   const getStyleByType = () => {
     switch (type) {
@@ -108,46 +107,65 @@ const AMPAlertModal = ({
   const finalCancelLabel = resolveButtonLabel(cancelButtonText, 'cancel');
   const finalConfirmLabel = resolveButtonLabel(confirmButtonText, (type === 'confirm' ? 'confirm' : 'ok'));
 
+  const handleClose = () => {
+    if (isLoading) return;
+    if (onCancel) return onCancel();
+    if (onConfirm) return onConfirm();
+  };
+
   return (
     <Modal
       animationType="fade"
       transparent
       visible={visible}
-      onRequestClose={onCancel || onConfirm}
+      onRequestClose={handleClose}
     >
       <View style={styles.modalOverlay}>
+        <TouchableOpacity style={styles.dismissLayer} activeOpacity={1} onPress={handleClose} />
         <View style={styles.modalContent}>
-          {/* Logo (maior para sucesso) */}
-          <Image
-            source={require('../../assets/logo.png')}
-            style={[styles.logo, isSuccess && styles.logoSuccess]}
-            resizeMode="contain"
-          />
+          <TouchableOpacity style={styles.closeButton} onPress={handleClose} activeOpacity={0.8}>
+            <MaterialCommunityIcons name="close" size={22} color="#111" />
+          </TouchableOpacity>
 
-          {isSuccess ? (
-            <View style={styles.successContainer}>
-              <MaterialCommunityIcons
-                name={icon}
-                size={30}
-                color={color}
-                style={styles.iconSide}
-              />
-              <Text style={[styles.modalTitle, styles.successTitle]}>{title}</Text>
-            </View>
-          ) : (
-            <>
-              <MaterialCommunityIcons
-                name={icon}
-                size={60}
-                color={color}
-                style={styles.icon}
-              />
-              <Text style={styles.modalTitle}>{title}</Text>
-            </>
-          )}
+          <View style={styles.headerBlock}>
+            <Image
+              source={require('../../assets/logo.png')}
+              style={[styles.logo, isSuccess && styles.logoSuccess]}
+              resizeMode="contain"
+            />
+
+            {isSuccess ? (
+              <View style={styles.successContainer}>
+                <MaterialCommunityIcons
+                  name={icon}
+                  size={30}
+                  color={color}
+                  style={styles.iconSide}
+                />
+                <Text style={[styles.modalTitle, styles.successTitle]}>{title}</Text>
+              </View>
+            ) : (
+              <>
+                <MaterialCommunityIcons
+                  name={icon}
+                  size={56}
+                  color={color}
+                  style={styles.icon}
+                />
+                <Text style={styles.modalTitle}>{title}</Text>
+              </>
+            )}
+          </View>
 
           {message ? (
-            <Text style={styles.modalText}>{message}</Text>
+            <ScrollView
+              style={styles.messageScroll}
+              contentContainerStyle={styles.messageContent}
+              showsVerticalScrollIndicator={true}
+              bounces={false}
+            >
+              <Text style={[styles.modalText, hasLongMessage && styles.modalTextLong]}>{message}</Text>
+            </ScrollView>
           ) : null}
 
           {type === 'confirm' ? (
@@ -195,31 +213,59 @@ const AMPAlertModal = ({
 const styles = StyleSheet.create({
   modalOverlay: {
     flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.5)',
     justifyContent: 'center',
     alignItems: 'center',
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    paddingHorizontal: 16,
+    paddingVertical: 24,
+  },
+  dismissLayer: {
+    ...StyleSheet.absoluteFillObject,
   },
   modalContent: {
     backgroundColor: '#fff',
     borderRadius: 24,
-    padding: 30,
-    alignItems: 'center',
-    width: '85%',
+    paddingTop: 22,
+    paddingBottom: 18,
+    paddingHorizontal: 22,
+    alignItems: 'stretch',
+    width: '100%',
+    maxHeight: '82%',
     ...Platform.select({
       web: {
-        maxWidth: 400,
+        maxWidth: 440,
       },
+      default: {
+        maxWidth: 420,
+      }
     }),
     shadowColor: '#000',
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.1,
     shadowRadius: 10,
     elevation: 5,
+    zIndex: 1,
+  },
+  closeButton: {
+    position: 'absolute',
+    top: 12,
+    right: 12,
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: 'rgba(0,0,0,0.04)',
+    zIndex: 2,
+  },
+  headerBlock: {
+    alignItems: 'center',
+    paddingTop: 6,
   },
   logo: {
     width: 100,
     height: 40,
-    marginBottom: 20,
+    marginBottom: 16,
   },
   logoSuccess: {
     width: 140,
@@ -240,7 +286,7 @@ const styles = StyleSheet.create({
     fontSize: 20,
     fontWeight: '800',
     color: '#000',
-    marginBottom: 10,
+    marginBottom: 6,
     textAlign: 'center',
   },
   successTitle: {
@@ -248,10 +294,23 @@ const styles = StyleSheet.create({
   },
   modalText: {
     fontSize: 14,
-    color: '#666',
+    color: '#4B5563',
     textAlign: 'center',
-    marginBottom: 25,
-    lineHeight: 20,
+    lineHeight: 21,
+  },
+  modalTextLong: {
+    textAlign: 'left',
+  },
+  messageScroll: {
+    width: '100%',
+    maxHeight: Platform.select({ web: 320, default: 280 }),
+    minHeight: 0,
+    marginBottom: 18,
+    flexGrow: 0,
+  },
+  messageContent: {
+    paddingHorizontal: 4,
+    paddingBottom: 4,
   },
   buttonsContainer: {
     flexDirection: 'row',
@@ -261,7 +320,7 @@ const styles = StyleSheet.create({
   confirmButton: {
     borderRadius: 16,
     paddingVertical: 14,
-    paddingHorizontal: 40,
+    paddingHorizontal: 20,
     alignItems: 'center',
     justifyContent: 'center',
     flex: 1,
@@ -274,7 +333,7 @@ const styles = StyleSheet.create({
   cancelButton: {
     borderRadius: 16,
     paddingVertical: 14,
-    paddingHorizontal: 40,
+    paddingHorizontal: 20,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: '#E5E7EB',

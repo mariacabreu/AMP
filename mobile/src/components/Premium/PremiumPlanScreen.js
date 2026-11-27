@@ -5,6 +5,7 @@ import BottomNav from '../NavBar/BottomNav';
 import Header from '../Header/Header';
 import axios from 'axios';
 import API_BASE_URL from '../../api';
+import { withBillingAddress } from '../../utils/billingAddress';
 import AMPAlertModal from '../Common/AMPAlertModal';
 
 const PremiumPlanScreen = ({ navigation, route }) => {
@@ -12,7 +13,7 @@ const PremiumPlanScreen = ({ navigation, route }) => {
   const [avatarUri, setAvatarUri] = useState(null);
   const [notifications, setNotifications] = useState([]);
   const [unreadCount, setUnreadCount] = useState(0);
-  const [profileForm, setProfileForm] = useState({ full_name: '', email: '', phone: '' });
+  const [profileForm, setProfileForm] = useState(withBillingAddress({ full_name: '', email: '', phone: '' }, loggedUser));
   const [savingProfile, setSavingProfile] = useState(false);
   const [vehicles, setVehicles] = useState([]);
   const [vehicleCount, setVehicleCount] = useState(0);
@@ -128,11 +129,11 @@ const PremiumPlanScreen = ({ navigation, route }) => {
 
   useEffect(() => {
     if (loggedUser) {
-      setProfileForm({
+      setProfileForm(withBillingAddress({
         full_name: loggedUser.full_name || '',
         email: loggedUser.email || '',
         phone: loggedUser.phone || ''
-      });
+      }, loggedUser));
       if (loggedUser.avatar_url) {
         setAvatarUri(loggedUser.avatar_url);
       }

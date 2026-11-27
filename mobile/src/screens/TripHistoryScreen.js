@@ -17,6 +17,15 @@ import AMPAlertModal from '../components/Common/AMPAlertModal';
 
 const STORAGE_KEY = 'trip_history';
 
+// Metadados visuais dos 4 níveis de "Status do Veículo Para Viagem" (definidos pela IA)
+const TRIP_STATUS_META = {
+  green: { bg: '#E8F5E9', color: '#4CAF50', icon: 'check-circle', label: 'Viagem em segurança' },
+  orange: { bg: '#FFF3E0', color: '#F5B301', icon: 'warning', label: 'Viagem em alerta' },
+  red: { bg: '#FFEBEE', color: '#F44336', icon: 'error', label: 'Viagem de risco' },
+  black: { bg: '#1A1A1A', color: '#FFFFFF', icon: 'report', label: 'Viagem deve ser reconsiderada' },
+  default: { bg: '#F5F5F5', color: '#666666', icon: 'directions-car', label: 'Estado do veículo' },
+};
+
 const TripHistoryScreen = ({ navigation, route }) => {
   const loggedUser = route.params?.user;
   const [trips, setTrips] = useState([]);
@@ -227,18 +236,30 @@ const TripHistoryScreen = ({ navigation, route }) => {
                 </View>
 
                 <View style={styles.detailSection}>
-                  <Text style={styles.sectionTitle}>Estado do Veículo</Text>
-                  <View style={styles.statusBox}>
-                    <MaterialIcons name="check-circle" size={20} color="#4CAF50" />
-                    <Text style={styles.statusText}>{selectedTrip.vehicleStatus}</Text>
-                  </View>
+                  <Text style={styles.sectionTitle}>Status do Veículo Para Viagem</Text>
+                  {(() => {
+                    const meta = TRIP_STATUS_META[selectedTrip.statusLevel] || TRIP_STATUS_META.default;
+                    const statusLabel = selectedTrip.statusLevel
+                      ? meta.label
+                      : (selectedTrip.vehicleStatus || meta.label);
+                    return (
+                      <>
+                        <View style={[styles.statusBox, { backgroundColor: meta.bg }]}>
+                          <MaterialIcons name={meta.icon} size={20} color={meta.color} />
+                          <Text style={[styles.statusText, { color: meta.color }]}>{statusLabel}</Text>
+                        </View>
+                        {!!selectedTrip.statusSummary && (
+                          <Text style={styles.statusSummary}>{selectedTrip.statusSummary}</Text>
+                        )}
+                      </>
+                    );
+                  })()}
                 </View>
 
                 <View style={styles.detailSection}>
                   <Text style={styles.sectionTitle}>Manutenção Recomendada</Text>
                   {selectedTrip.maintenanceItems.map((item, index) => (
                     <View key={index} style={styles.maintenanceItem}>
-                      <MaterialIcons name="check" size={18} color="#4CAF50" />
                       <Text style={styles.maintenanceText}>{item}</Text>
                     </View>
                   ))}
@@ -509,6 +530,12 @@ const styles = StyleSheet.create({
     color: '#4CAF50',
     fontWeight: '600'
   },
+  statusSummary: {
+    marginTop: 8,
+    fontSize: 13,
+    color: '#444',
+    lineHeight: 19
+  },
   maintenanceItem: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -519,7 +546,6 @@ const styles = StyleSheet.create({
   },
   maintenanceText: {
     flex: 1,
-    marginLeft: 8,
     fontSize: 14,
     color: '#333',
     lineHeight: 20

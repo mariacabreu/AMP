@@ -14,6 +14,7 @@ import axios from 'axios';
 import { useFocusEffect } from '@react-navigation/native';
 import API_BASE_URL from '../../api';
 import BottomNav from '../NavBar/BottomNav';
+import PremiumGate from '../Premium/PremiumGate';
 
 const safeParse = (value, fallback) => {
   if (value === null || value === undefined) return fallback;
@@ -37,6 +38,8 @@ const normalizeScan = (scan) => {
 const OBDHistoryScreen = ({ navigation, route }) => {
   const loggedUser = route.params?.user;
 
+  const [isPremium, setIsPremium] = useState(true);
+  const [checkedPremium, setCheckedPremium] = useState(false);
   const [vehicle, setVehicle] = useState(null);
   const [scans, setScans] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -54,6 +57,9 @@ const OBDHistoryScreen = ({ navigation, route }) => {
       if (isRefresh) setRefreshing(true); else setLoading(true);
       const userId = loggedUser?.id || 1;
       const statusResponse = await axios.get(`${API_BASE_URL}/user/status/${userId}`, { timeout: 20000 });
+
+      setIsPremium(Boolean(statusResponse.data?.is_premium));
+      setCheckedPremium(true);
 
       let v = null;
       if (statusResponse.data?.vehicle) v = statusResponse.data.vehicle;
@@ -76,6 +82,7 @@ const OBDHistoryScreen = ({ navigation, route }) => {
     } catch (error) {
       console.error('Erro ao buscar histórico de scanner:', error);
       setScans([]);
+      setCheckedPremium(true);
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -395,6 +402,23 @@ const OBDHistoryScreen = ({ navigation, route }) => {
       </ScrollView>
 
       <BottomNav navigation={navigation} user={loggedUser} activeScreen="Home" />
+
+      {checkedPremium && !isPremium && (
+        <PremiumGate
+          featureTitle="Informações OBD - Histórico"
+          featureSubtitle="Acesse todo o histórico de escaneamentos, evolução de falhas e relatórios com análise de IA."
+          featureIcon="history"
+          iconColor="#FFCF00"
+          navigation={navigation}
+          loggedUser={loggedUser}
+          featureBullets={[
+            'Todos os escaneamentos salvos do seu veículo',
+            'Comparativos temporais de performance',
+            'Análise inteligente de códigos DTC com sugestões',
+            'Exportar histórico como relatório',
+          ]}
+        />
+      )}
     </View>
   );
 };

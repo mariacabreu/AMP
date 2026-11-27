@@ -12,11 +12,45 @@ import API_BASE_URL from '../../api';
 import MercadoPagoTokenizer from './MercadoPagoTokenizer';
 import { getPlanPrice } from '../../utils/planLimits';
 
+const AMP_CARD_COLORS = { start: '#1A1A1A', end: '#2C2C2C' };
+
 const PLAN_LABEL = {
   mensal: 'Mensal',
   trimestral: 'Trimestral',
   anual: 'Anual',
 };
+
+const FIELD_LABELS = {
+  user_id: 'Usuário',
+  plan_type: 'Plano',
+  payment_type: 'Tipo de pagamento',
+  token: 'Dados do cartão',
+  installments: 'Parcelas',
+  first_name: 'Nome do titular',
+  last_name: 'Sobrenome do titular',
+  email: 'E-mail',
+  doc_type: 'Tipo de documento',
+  doc_number: 'CPF/CNPJ',
+  cep: 'CEP',
+  zip_code: 'CEP',
+  rua: 'Rua / Logradouro',
+  street_name: 'Rua / Logradouro',
+  numero: 'Número',
+  street_number: 'Número',
+  bairro: 'Bairro',
+  neighborhood: 'Bairro',
+  cidade: 'Cidade',
+  city: 'Cidade',
+  uf: 'UF',
+  federal_unit: 'UF',
+};
+
+const _labelField = (field) => {
+  const k = String(field || '').trim().toLowerCase();
+  return FIELD_LABELS[k] || (field ? String(field) : 'Campo');
+};
+
+const _cleanCep = (value) => String(value || '').replace(/\D/g, '').slice(0, 8);
 
 const formatCardNumber = (text) => {
   const cleaned = text.replace(/\D/g, '');
@@ -64,13 +98,8 @@ const getCardBrand = (cardNumber) => {
 };
 
 const getCardColors = (brand) => {
-  switch (brand) {
-    case 'visa': return { start: '#1A1F71', end: '#1A1F71' };
-    case 'mastercard': return { start: '#EB001B', end: '#F79E1B' };
-    case 'amex': return { start: '#2557D6', end: '#183BC1' };
-    case 'elo': return { start: '#00AEEF', end: '#50B848' };
-    default: return { start: '#2C2C2C', end: '#3D3D3D' };
-  }
+  // Cartão AMP padronizado: mantém as cores da marca AMP para todos os cartões.
+  return AMP_CARD_COLORS;
 };
 
 const _isNotificationUrlError = (error) => {
@@ -98,7 +127,47 @@ const _isNotificationUrlError = (error) => {
   return keywords.some((k) => combined.includes(k));
 };
 
-const _extractBackendError = (error) => {
+const _shortOneLine = (txt) => {
+  if (!txt) return '';
+  const firstLine = String(txt).split('\n').map(s => s.trim()).filter(Boolean)[0] || '';
+  return firstLine.replace(/\s+/g, ' ').trim();
+};
+
+const _buildFieldErrorsText = (fieldErrors) => {
+  const list = (Array.isArray(fieldErrors) ? fieldErrors : [])
+    .map((e) => {
+      const label = _labelField(e?.field);
+      const msg = _shortOneLine(e?.message) || 'Valor inválido.';
+      return `• ${label}: ${msg}`;
+    })
+    .filter(Boolean);
+  if (!list.length) return '';
+  const top = list.slice(0, 6);
+  const remaining = list.length - top.length;
+  return top.join('\n') + (remaining > 0 ? `\n• +${remaining} outro(s)` : '');
+};
+
+const _getPaymentMethodMeta = (paymentType = 'credit_card') => {
+  const isDebit = paymentType === 'debit_card';
+  return {
+    isDebit,
+    label: isDebit ? 'cartão de débito' : 'cartão de crédito',
+    title: isDebit ? 'Cartão de débito' : 'Cartão de crédito',
+    quickTips: isDebit
+      ? [
+          'Confirme saldo disponível na conta vinculada.',
+          'Verifique número, validade e CVV do cartão.',
+          'Se preferir, tente PIX ou cartão de crédito.',
+        ]
+      : [
+          'Confirme limite disponível e os dados do cartão.',
+          'Verifique nome do titular, validade e CVV.',
+          'Se preferir, tente PIX ou outro cartão.',
+        ],
+  };
+};
+
+const _extractBackendAlert = (error, paymentType = 'credit_card') => {
   const status = error?.response?.status;
   const resp = error?.response?.data || {};
   const respMsg = resp?.error || resp?.message || '';
@@ -106,118 +175,141 @@ const _extractBackendError = (error) => {
   const rawError = resp?.raw_error || error?.message || '';
   const fieldErrors = Array.isArray(resp?.field_errors) ? resp.field_errors : [];
   const warnings = Array.isArray(resp?.warnings) ? resp.warnings : [];
-  const requiredSummary = resp?.required_fields_summary || '';
   const allCauses = Array.isArray(resp?.error_all_causes) ? resp.error_all_causes : [];
   const errorType = resp?.error_type || '';
-
-  const typeLabel = {
-    card_error: 'ERRO DE CARTÃO',
-    field_error: 'DADOS INVÁLIDOS NO FORMULÁRIO',
-    notification_error: 'AVISO DE URL DE WEBHOOK',
-  }[errorType] || '';
-
-  const _buildHintBlock = (hintText) => {
-    if (!hintText) return '';
-    const lower = hintText.trimStart().slice(0, 30).toLowerCase();
-    if (lower.startsWith('sobre') || lower.startsWith('como proceder') || lower.startsWith('dica')) {
-      return '\n---\n' + hintText;
-    }
-    return '\n---\nDica: ' + hintText;
-  };
+  const paymentMeta = _getPaymentMethodMeta(paymentType);
 
   if (status === 400 && Array.isArray(fieldErrors) && fieldErrors.length) {
-    const first = fieldErrors[0] || {};
-    const fieldName = first.field ? `Campo: ${first.field.toUpperCase()}` : '';
-    const listTop = fieldErrors.slice(0, 8).map(
-      (e, i) => `  ${i + 1}. ${e.message}${e.field ? ` [${e.field}]` : ''}`
-    ).join('\n');
-    return (
-      `Há dados faltando ou inválidos no formulário.\n\n` +
-      `${first.message}\n${fieldName ? fieldName + '\n' : ''}\n` +
-      `Problemas encontrados:\n${listTop}` +
-      _buildHintBlock('Preencha todos os campos obrigatórios marcados com * e verifique os dados digitados.') +
-      (requiredSummary ? `\n\n---\n${requiredSummary}` : '')
-    );
+    const fieldsText = _buildFieldErrorsText(fieldErrors);
+    return {
+      type: 'warning',
+      title: 'Corrija os campos',
+      message: (
+        'Há dados faltando ou inválidos no formulário.\n\n' +
+        (fieldsText ? `${fieldsText}\n\n` : '') +
+        'Depois de corrigir, tente novamente.'
+      ),
+    };
   }
 
   if (_isNotificationUrlError(error)) {
-    return (
-      'Pagamento enviado ao Mercado Pago!\n\n' +
-      'Aviso: a URL de webhook local não é válida para o Mercado Pago (exige HTTPS público),\n' +
-      'mas isso NÃO impede o pagamento.\n\n' +
-      'Seu plano será ativado assim que o pagamento for confirmado.\n' +
-      'Toque em "Já concluí o pagamento" para consultar o status agora.\n\n' +
-      '---\nPara ter webhook em tempo real, use ngrok.com para expor seu backend em HTTPS público.'
-    );
+    return {
+      type: 'info',
+      title: `${paymentMeta.title} enviado`,
+      message: (
+        `Seu pagamento com ${paymentMeta.label} foi enviado ao Mercado Pago.\n\n` +
+        'Observação: o Mercado Pago não aceita webhook com endereço local (localhost/127.0.0.1).\n\n' +
+        'Isso não bloqueia o pagamento. Você pode tocar em "Verificar status do pagamento" para consultar o status.'
+      ),
+    };
   }
 
-  if (status === 402 || (status && status >= 400 && status < 500)) {
+  if (status === 402) {
+    const causes = allCauses
+      .map((c) => _shortOneLine(c))
+      .filter((c, i, arr) => c && arr.indexOf(c) === i)
+      .slice(0, 2);
+    const hint = _shortOneLine(respHint);
+    const baseMsg = _shortOneLine(respMsg) || _shortOneLine(rawError) || `O ${paymentMeta.label} foi recusado pelo Mercado Pago.`;
+    const messageParts = [baseMsg];
+
+    if (causes.length) {
+      messageParts.push('\nMotivo informado:\n' + causes.map((c) => `• ${c}`).join('\n'));
+    }
+
+    if (hint && !/sobre o erro|como proceder|dica/i.test(hint)) {
+      messageParts.push('\nDica rápida:\n• ' + hint);
+    }
+
+    messageParts.push('\nO que conferir agora:\n' + paymentMeta.quickTips.map((tip) => `• ${tip}`).join('\n'));
+
+    return {
+      type: 'error',
+      title: `${paymentMeta.title} recusado`,
+      message: messageParts.join('\n').trim(),
+    };
+  }
+
+  if (status && status >= 400 && status < 500) {
     const pieces = [];
-    if (typeLabel) pieces.push(`⚠️  ${typeLabel} ⚠️\n`);
-    if (respMsg) pieces.push(respMsg);
+    const baseMsg = _shortOneLine(respMsg) || _shortOneLine(rawError);
+    if (baseMsg) pieces.push(baseMsg);
+
+    const fieldsText = _buildFieldErrorsText(fieldErrors);
+    if (fieldsText) pieces.push('\nCampos para conferir:\n' + fieldsText);
 
     if (allCauses.length) {
       const uniqCauses = allCauses
-        .map((c) => String(c).trim())
+        .map((c) => _shortOneLine(c))
         .filter((c, i, arr) => c && arr.indexOf(c) === i)
-        .filter((c) => respMsg ? c.toLowerCase() !== respMsg.toLowerCase() : true);
+        .slice(0, 3);
       if (uniqCauses.length) {
-        pieces.push(
-          '\n---\nMotivo(s) exato(s) do Mercado Pago:\n' +
-          uniqCauses.slice(0, 6).map((c, i) => `  ${i + 1}. ${c}`).join('\n')
-        );
+        pieces.push('\nMotivo informado pelo Mercado Pago:\n' + uniqCauses.map((c) => `• ${c}`).join('\n'));
       }
     }
 
-    const hintBlock = _buildHintBlock(respHint);
-    if (hintBlock) pieces.push(hintBlock);
+    const hint = _shortOneLine(respHint);
+    if (hint) pieces.push('\nDica:\n• ' + hint);
 
     if (warnings.length) {
-      pieces.push(
-        '\n---\nAvisos adicionais:\n' +
-        warnings.map((w) => `  • ${w.message}`).join('\n')
-      );
+      const warnList = warnings
+        .map((w) => _shortOneLine(w?.message))
+        .filter(Boolean)
+        .slice(0, 3);
+      if (warnList.length) {
+        pieces.push('\nAvisos:\n' + warnList.map((w) => `• ${w}`).join('\n'));
+      }
     }
-    if (requiredSummary) {
-      pieces.push('\n---\n' + requiredSummary);
-    }
-    return pieces.join('\n') || 'Não foi possível concluir o pagamento. Tente novamente.';
+
+    return {
+      type: 'error',
+      title: 'Não foi possível concluir',
+      message: pieces.join('\n').trim() || 'Não foi possível concluir o pagamento. Tente novamente.',
+    };
   }
 
   if (status === 500) {
-    const pieces = [respMsg || 'Erro interno no servidor.'].filter(Boolean);
-    if (allCauses.length) {
-      pieces.push(
-        '\n---\nDetalhes do servidor:\n' +
-        allCauses.slice(0, 4).map((c, i) => `  ${i + 1}. ${c}`).join('\n')
-      );
-    }
-    const hintBlock = _buildHintBlock(respHint);
-    if (hintBlock) pieces.push(hintBlock);
-    if (rawError && rawError !== respMsg) pieces.push(`\nDetalhe técnico: ${rawError}`);
-    return pieces.join('\n');
+    const baseMsg = _shortOneLine(respMsg) || 'O servidor encontrou um problema ao processar seu pedido.';
+    const hint = _shortOneLine(respHint);
+    return {
+      type: 'error',
+      title: 'Erro no servidor',
+      message: (
+        baseMsg +
+        (hint ? `\n\nDica:\n• ${hint}` : '') +
+        '\n\nTente novamente em instantes.'
+      ),
+    };
   }
 
   if (status === 404 || error?.code === 'ERR_NETWORK' || error?.code === 'ECONNABORTED' ||
       (rawError && (rawError.includes('Network Error') || rawError.includes('timeout') || rawError.includes('refused')))) {
-    return (
-      'Não foi possível conectar ao servidor AMP.\n\n' +
-      'Possíveis causas:\n' +
-      '  • O backend não está rodando em http://127.0.0.1:5000\n' +
-      '  • Você está offline\n\n' +
-      'Como resolver:\n' +
-      '  Abra um terminal em /backend e execute:\n' +
-      '  python run.py'
-    );
+    return {
+      type: 'error',
+      title: 'Sem conexão com o servidor',
+      message: (
+        'Não foi possível conectar ao servidor AMP.\n\n' +
+        'Verifique se o backend está rodando em http://127.0.0.1:5000 e tente novamente.'
+      ),
+    };
   }
 
-  return respMsg || rawError || 'Verifique sua conexão e tente novamente.';
+  return {
+    type: 'error',
+    title: 'Ops! Algo deu errado',
+    message: _shortOneLine(respMsg) || _shortOneLine(rawError) || 'Verifique sua conexão e tente novamente.',
+  };
+};
+
+const _extractBackendError = (error, paymentType = 'credit_card') => {
+  return _extractBackendAlert(error, paymentType)?.message || 'Verifique sua conexão e tente novamente.';
 };
 
 const CardPaymentScreen = ({ navigation, route, title }) => {
   const loggedUser = route.params?.user || { id: 1, full_name: 'Demo User', email: 'demo@amp.com' };
   const planType = route.params?.planType || 'mensal';
   const paymentType = /debito|d[eé]bito|debit/i.test(title || '') ? 'debit_card' : 'credit_card';
+  const paymentMeta = _getPaymentMethodMeta(paymentType);
   const priceInfo = getPlanPrice(planType);
 
   const [cardNumber, setCardNumber] = useState('');
@@ -229,12 +321,15 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
   const [installmentOptions, setInstallmentOptions] = useState([{ installments: 1, recommended_message: 'À vista' }]);
   const [showInstallmentPicker, setShowInstallmentPicker] = useState(false);
 
-  const [cep, setCep] = useState('');
-  const [rua, setRua] = useState('');
-  const [numero, setNumero] = useState('');
-  const [bairro, setBairro] = useState('');
-  const [cidade, setCidade] = useState('');
-  const [uf, setUf] = useState('');
+  // Endereço de cobrança: inicia com o que já está salvo no perfil do usuário
+  const [cep, setCep] = useState(formatCEP(loggedUser?.billing_cep || ''));
+  const [rua, setRua] = useState(loggedUser?.billing_street || '');
+  const [numero, setNumero] = useState(loggedUser?.billing_number || '');
+  const [bairro, setBairro] = useState(loggedUser?.billing_neighborhood || '');
+  const [cidade, setCidade] = useState(loggedUser?.billing_city || '');
+  const [uf, setUf] = useState(String(loggedUser?.billing_state || '').toUpperCase().slice(0, 2));
+  const [cepLoading, setCepLoading] = useState(false);
+  const [lastCepLookup, setLastCepLookup] = useState('');
 
   const [isFlipped, setIsFlipped] = useState(false);
   const flipAnim = useRef(new Animated.Value(0)).current;
@@ -264,14 +359,18 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
     title: '',
     message: '',
     confirmButtonText: 'Ok',
+    cancelButtonText: undefined,
     onConfirm: () => setAlertModalVisible(false),
+    onCancel: () => setAlertModalVisible(false),
   });
 
   const showAlert = (type, title, message, onConfirm) => {
     setAlertModalData({
       type, title, message,
       confirmButtonText: 'Ok',
+      cancelButtonText: undefined,
       onConfirm: onConfirm || (() => setAlertModalVisible(false)),
+      onCancel: () => setAlertModalVisible(false),
     });
     setAlertModalVisible(true);
   };
@@ -287,10 +386,73 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
     })();
   }, []);
 
+  // Garante o endereço salvo mesmo quando o usuário chega sem esses campos na navegação
+  useEffect(() => {
+    let active = true;
+    if (!loggedUser?.id) return undefined;
+    (async () => {
+      try {
+        const res = await axios.get(`${API_BASE_URL}/user/${loggedUser.id}`, { timeout: 10000 });
+        const u = res.data || {};
+        if (!active) return;
+        setCep(formatCEP(u.billing_cep || ''));
+        setRua(u.billing_street || '');
+        setNumero(u.billing_number || '');
+        setBairro(u.billing_neighborhood || '');
+        setCidade(u.billing_city || '');
+        setUf(String(u.billing_state || '').toUpperCase().slice(0, 2));
+      } catch (e) {
+        console.warn('Não foi possível carregar o endereço de cobrança do perfil:', e?.message);
+      }
+    })();
+    return () => { active = false; };
+  }, [loggedUser?.id]);
+
   useEffect(() => {
     if (!mpReady || !mpApiRef.current || !bin || bin.length < 6) return;
     mpApiRef.current.getInstallments(priceInfo.numeric, bin, paymentType);
   }, [bin, mpReady, paymentType, priceInfo.numeric]);
+
+  const lookupCep = async ({ silent } = {}) => {
+    const clean = _cleanCep(cep);
+    if (clean.length !== 8) {
+      if (!silent) {
+        showAlert('info', 'CEP inválido', 'Digite um CEP com 8 números para buscar o endereço.');
+      }
+      return;
+    }
+    if (cepLoading) return;
+
+    setCepLoading(true);
+    try {
+      const res = await fetch(`https://viacep.com.br/ws/${clean}/json/`);
+      const data = await res.json();
+      if (!res.ok || data?.erro) {
+        if (!silent) {
+          showAlert('info', 'CEP não encontrado', 'Não encontrei esse CEP. Confira o número e tente novamente.');
+        }
+        return;
+      }
+      if (data?.logradouro && (!rua || rua.trim().length < 2)) setRua(data.logradouro);
+      if (data?.bairro && (!bairro || bairro.trim().length < 2)) setBairro(data.bairro);
+      if (data?.localidade && (!cidade || cidade.trim().length < 2)) setCidade(data.localidade);
+      if (data?.uf && (!uf || uf.trim().length !== 2)) setUf(String(data.uf).toUpperCase().slice(0, 2));
+    } catch (e) {
+      if (!silent) {
+        showAlert('error', 'Falha ao consultar CEP', 'Não foi possível consultar o CEP agora. Verifique sua conexão e tente novamente.');
+      }
+    } finally {
+      setCepLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    const clean = _cleanCep(cep);
+    if (clean.length !== 8) return;
+    if (clean === lastCepLookup) return;
+    setLastCepLookup(clean);
+    lookupCep({ silent: true });
+  }, [cep, lastCepLookup]);
 
   const handleTokenizerReady = (api) => {
     mpApiRef.current = api;
@@ -350,6 +512,21 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
     } catch (e) {}
   };
 
+  // Grava o endereço digitado aqui no perfil do usuário, para reaproveitar depois
+  const _persistBillingAddress = () => {
+    if (!loggedUser?.id) return;
+    axios.patch(`${API_BASE_URL}/user/${loggedUser.id}`, {
+      billing_cep: _cleanCep(cep),
+      billing_street: rua.trim(),
+      billing_number: numero.trim(),
+      billing_neighborhood: bairro.trim(),
+      billing_city: cidade.trim(),
+      billing_state: uf.trim().toUpperCase(),
+    }, { timeout: 15000 }).catch((e) => {
+      console.warn('Não foi possível salvar o endereço de cobrança no perfil:', e?.message);
+    });
+  };
+
   const handlePaymentConfirm = async () => {
     const cleanNum = cardNumber.replace(/\s/g, '');
     const requiredFields = [
@@ -366,6 +543,37 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
       return;
     }
 
+    const userEmail = String(loggedUser?.email || '').trim();
+    if (!userEmail) {
+      showAlert('info', 'E-mail ausente', 'Não encontrei seu e-mail. Faça login novamente antes de pagar.');
+      return;
+    }
+
+    const addressFields = [
+      { key: _cleanCep(cep), label: 'CEP', min: 8 },
+      { key: uf.trim(), label: 'UF', min: 2 },
+      { key: rua.trim(), label: 'Rua / Logradouro', min: 2 },
+      { key: numero.trim(), label: 'Número', min: 1 },
+      { key: bairro.trim(), label: 'Bairro', min: 2 },
+      { key: cidade.trim(), label: 'Cidade', min: 2 },
+    ];
+    const addressMissing = addressFields.find(f => (f.key || '').length < f.min);
+    if (addressMissing) {
+      showAlert(
+        'info',
+        'Endereço incompleto',
+        `Para continuar, preencha o campo ${addressMissing.label}.`
+      );
+      return;
+    }
+    if (!/^[A-Z]{2}$/.test(uf.trim().toUpperCase())) {
+      showAlert('info', 'UF inválida', 'Informe uma UF válida com 2 letras (ex: SP, RJ, MG).');
+      return;
+    }
+
+    // Endereço válido: salva no perfil para reaproveitar no futuro
+    _persistBillingAddress();
+
     if (!mpReady) {
       setSubmitting(true);
       try {
@@ -376,7 +584,7 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
           token: 'FALLBACK_NO_MP_READY',
           installments,
           full_name: fullName,
-          email: loggedUser?.email,
+          email: userEmail,
           doc_type: 'CPF',
           doc_number: cpf,
           cep, rua, numero, bairro, cidade, estado: uf,
@@ -404,14 +612,15 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
           if (subId && (data.notification_url_warning || isPendingOnly)) {
             setAlertModalData({
               type: 'info',
-              title: data.notification_url_warning ? 'Pagamento Enviado' : 'Pagamento em processamento',
+              title: data.notification_url_warning ? `${paymentMeta.title} enviado` : `${paymentMeta.title} em processamento`,
               message: (
                 data.message ||
-                'Seu pagamento foi recebido e está sendo processado.\n\n' +
+                `Seu pagamento com ${paymentMeta.label} foi recebido e está sendo processado.\n\n` +
                 'Assim que aprovado, seu Premium será ativado automaticamente.\n\n' +
-                'Você pode tocar em "Já concluí o pagamento" abaixo para consultar o status agora.'
+                'Você pode acompanhar a confirmação manualmente no próximo passo.'
               ),
-              confirmButtonText: 'Ir para Já concluí',
+              confirmButtonText: 'Verificar status do pagamento',
+              cancelButtonText: 'Fechar',
               onConfirm: () => {
                 setAlertModalVisible(false);
                 navigation.navigate('QRCode', {
@@ -421,8 +630,10 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
                   subscriptionId: subId,
                   sandboxFallback: !!data.sandbox_fallback,
                   fromCardPayment: true,
+                  paymentType,
                 });
               },
+              onCancel: () => setAlertModalVisible(false),
             });
             setAlertModalVisible(true);
             return;
@@ -453,9 +664,10 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
         if (isNotif && subId) {
           setAlertModalData({
             type: 'info',
-            title: 'Pagamento Enviado ao Mercado Pago',
-            message: _extractBackendError(err),
-            confirmButtonText: 'Já concluí o pagamento',
+            title: `${paymentMeta.title} enviado`,
+            message: _extractBackendError(err, paymentType),
+            confirmButtonText: 'Verificar status do pagamento',
+            cancelButtonText: 'Fechar',
             onConfirm: () => {
               setAlertModalVisible(false);
               navigation.navigate('QRCode', {
@@ -465,12 +677,15 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
                 subscriptionId: subId,
                 sandboxFallback: false,
                 fromCardPayment: true,
+                paymentType,
               });
             },
+            onCancel: () => setAlertModalVisible(false),
           });
           setAlertModalVisible(true);
         } else {
-          showAlert('error', 'Ops! Algo deu errado', _extractBackendError(err));
+          const alert = _extractBackendAlert(err, paymentType);
+          showAlert(alert.type, alert.title, alert.message);
         }
       } finally {
         setSubmitting(false);
@@ -507,6 +722,7 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
   const _finishPaymentWithToken = async ({ token, payment_method_id, issuer_id }) => {
     setSubmitting(true);
     try {
+      const userEmail = String(loggedUser?.email || '').trim();
       const body = {
         user_id: loggedUser?.id,
         plan_type: planType,
@@ -516,7 +732,7 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
         payment_method_id: payment_method_id || '',
         issuer_id: issuer_id || '',
         full_name: fullName,
-        email: loggedUser?.email,
+        email: userEmail,
         doc_type: 'CPF',
         doc_number: cpf,
         cep, rua, numero, bairro, cidade, estado: uf,
@@ -545,14 +761,15 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
         if (subId && isPending && !u.is_premium) {
           setAlertModalData({
             type: 'info',
-            title: data.notification_url_warning ? 'Pagamento Enviado' : 'Pagamento em processamento',
+            title: data.notification_url_warning ? `${paymentMeta.title} enviado` : `${paymentMeta.title} em processamento`,
             message: (
               data.message ||
-              'Seu pagamento foi recebido pelo Mercado Pago e está sendo processado.\n\n' +
+              `Seu pagamento com ${paymentMeta.label} foi recebido pelo Mercado Pago e está sendo processado.\n\n` +
               'Assim que aprovado, seu Premium será ativado automaticamente.\n\n' +
-              'Toque abaixo para consultar o status manualmente ("Já concluí o pagamento").'
+              'Toque abaixo para consultar o status manualmente.'
             ),
-            confirmButtonText: 'Já concluí o pagamento',
+            confirmButtonText: 'Verificar status do pagamento',
+            cancelButtonText: 'Fechar',
             onConfirm: () => {
               setAlertModalVisible(false);
               navigation.navigate('QRCode', {
@@ -562,8 +779,10 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
                 subscriptionId: subId,
                 sandboxFallback: !!data.sandbox_fallback,
                 fromCardPayment: true,
+                paymentType,
               });
             },
+            onCancel: () => setAlertModalVisible(false),
           });
           setAlertModalVisible(true);
           return;
@@ -596,9 +815,10 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
       if (isNotif && subId) {
         setAlertModalData({
           type: 'info',
-          title: 'Pagamento Enviado ao Mercado Pago',
-          message: _extractBackendError(err),
-          confirmButtonText: 'Já concluí o pagamento',
+          title: `${paymentMeta.title} enviado`,
+          message: _extractBackendError(err, paymentType),
+          confirmButtonText: 'Verificar status do pagamento',
+          cancelButtonText: 'Fechar',
           onConfirm: () => {
             setAlertModalVisible(false);
             navigation.navigate('QRCode', {
@@ -608,12 +828,15 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
               subscriptionId: subId,
               sandboxFallback: false,
               fromCardPayment: true,
+              paymentType,
             });
           },
+          onCancel: () => setAlertModalVisible(false),
         });
         setAlertModalVisible(true);
       } else {
-        showAlert('error', 'Ops! Algo deu errado', _extractBackendError(err));
+        const alert = _extractBackendAlert(err, paymentType);
+        showAlert(alert.type, alert.title, alert.message);
       }
     } finally {
       setSubmitting(false);
@@ -703,7 +926,11 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
                 }
               ]}>
                 <View style={styles.cardTopRow}>
-                  <View style={styles.chipContainer}><View style={styles.chip} /></View>
+                  <View style={styles.chipContainer}>
+                    <View style={styles.chip}>
+                      <Text style={styles.chipText}>AMP</Text>
+                    </View>
+                  </View>
                   <View style={styles.cardBrandContainer}>
                     {cardBrand && (
                       <FontAwesome5
@@ -815,7 +1042,7 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
                     onChangeText={(text) => setCvv(text.replace(/[^0-9]/g, ''))}
                     keyboardType="numeric"
                     secureTextEntry
-                    maxLength={4}
+                    maxLength={3}
                     onFocus={() => !isFlipped && flipCard()}
                   />
                 </View>
@@ -867,14 +1094,28 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
             <View style={styles.row}>
               <View style={[styles.inputGroup, { flex: 0.45, marginRight: 10 }]}>
                 <Text style={styles.inputLabel}>CEP</Text>
-                <TextInput
-                  style={styles.input}
-                  placeholder="00000-000"
-                  value={cep}
-                  onChangeText={(t) => setCep(formatCEP(t))}
-                  keyboardType="numeric"
-                  maxLength={9}
-                />
+                <View style={styles.inputButtonContainer}>
+                  <TextInput
+                    style={[styles.input, styles.inputButtonField]}
+                    placeholder="00000-000"
+                    value={cep}
+                    onChangeText={(t) => setCep(formatCEP(t))}
+                    keyboardType="numeric"
+                    maxLength={9}
+                  />
+                  <TouchableOpacity
+                    style={styles.inputButtonAction}
+                    onPress={() => lookupCep({ silent: false })}
+                    disabled={cepLoading}
+                    activeOpacity={0.8}
+                  >
+                    {cepLoading ? (
+                      <ActivityIndicator size="small" color="#111" />
+                    ) : (
+                      <MaterialCommunityIcons name="magnify" size={20} color="#111" />
+                    )}
+                  </TouchableOpacity>
+                </View>
               </View>
               <View style={{ flex: 1 }}>
                 <Text style={styles.inputLabel}>UF</Text>
@@ -979,7 +1220,9 @@ const CardPaymentScreen = ({ navigation, route, title }) => {
         title={alertModalData.title}
         message={alertModalData.message}
         confirmButtonText={alertModalData.confirmButtonText}
+        cancelButtonText={alertModalData.cancelButtonText}
         onConfirm={alertModalData.onConfirm}
+        onCancel={alertModalData.onCancel}
       />
 
       <Modal
@@ -1113,7 +1356,7 @@ const styles = StyleSheet.create({
   },
   cvvArea: {
     backgroundColor: '#FFFFFF',
-    width: '32%',
+    alignSelf: 'flex-end',
     height: 34,
     marginTop: 14,
     borderRadius: 4,
@@ -1126,13 +1369,20 @@ const styles = StyleSheet.create({
   cvvValue: { fontSize: 16, fontWeight: 'bold', color: '#000', letterSpacing: 2 },
   cardTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   cardBrandContainer: { alignItems: 'flex-end' },
-  chipContainer: { marginTop: 0 },
+  chipContainer: { marginTop: 4 },
   chip: {
     width: 42,
     height: 30,
-    backgroundColor: '#FFD700',
+    backgroundColor: 'rgba(255, 215, 0, 0.9)',
     borderRadius: 8,
-    opacity: 0.9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  chipText: {
+    color: '#FFFFFF',
+    fontSize: 12,
+    fontWeight: '900',
+    letterSpacing: 1,
   },
   cardNumberContainer: { marginTop: 18 },
   cardNumberDisplay: {
@@ -1198,6 +1448,30 @@ const styles = StyleSheet.create({
     paddingRight: 10,
     borderWidth: 1,
     borderColor: '#E5E5E5',
+  },
+  inputButtonContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#F2F2F2',
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: '#E5E5E5',
+    height: 46,
+    paddingLeft: 6,
+  },
+  inputButtonField: {
+    flex: 1,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    height: 44,
+    paddingHorizontal: 8,
+  },
+  inputButtonAction: {
+    width: 44,
+    height: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
   },
 
   pickerButton: {

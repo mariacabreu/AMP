@@ -641,7 +641,11 @@ def get_user_status(user_id):
         'user': user.to_dict(),
         'vehicle': vehicle.to_dict() if vehicle else None,
         'vehicles': [v.to_dict() for v in vehicles],  # Always an array
-        'recommendation': 'Nenhuma recomendação no momento.'
+        'recommendation': 'Nenhuma recomendação no momento.',
+        # Campos de assinatura no nível raiz (o frontend lê res.data.is_premium)
+        'is_premium': bool(user.is_premium),
+        'plan_type': user.plan_type,
+        'premium_expires_at': user.premium_expires_at,
     }
 
     if vehicle:
@@ -675,6 +679,16 @@ NOTIFICATION_PREF_FIELDS = [
     'premium_smart_frequency',
 ]
 
+# Campos de endereço de cobrança salvos no perfil e reaproveitados no pagamento
+BILLING_ADDRESS_FIELDS = [
+    'billing_cep',
+    'billing_street',
+    'billing_number',
+    'billing_neighborhood',
+    'billing_city',
+    'billing_state',
+]
+
 
 @user_bp.route('/user/<int:user_id>', methods=['GET', 'PUT', 'PATCH'])
 def get_or_update_user(user_id):
@@ -694,6 +708,9 @@ def get_or_update_user(user_id):
             user.reminder_frequency = data['reminder_frequency']
         if 'avatar' in data:
             user.avatar = data['avatar']
+        for field in BILLING_ADDRESS_FIELDS:
+            if field in data:
+                setattr(user, field, data[field])
         for field in NOTIFICATION_PREF_FIELDS:
             if field in data:
                 try:
