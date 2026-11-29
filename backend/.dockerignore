@@ -1,0 +1,17 @@
+.venv
+venv
+env
+__pycache__
+*.pyc
+*.pyo
+*.db
+*.sqlite
+*.sqlite3
+.env
+.env.prod
+.git
+.gitignore
+Dockerfile
+docker-compose.yml
+Caddyfile
+*.log

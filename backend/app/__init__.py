@@ -52,6 +52,8 @@ def create_app(config_class=Config):
 
     db_uri = app.config.get('SQLALCHEMY_DATABASE_URI')
     if db_uri and 'postgres' in db_uri.lower():
+        # sslmode vem da própria URI (?sslmode=require no Supabase),
+        # permitindo também Postgres local sem SSL (Docker).
         app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
             'pool_size': 5,
             'max_overflow': 10,
@@ -59,7 +61,6 @@ def create_app(config_class=Config):
             'pool_pre_ping': True,
             'connect_args': {
                 'connect_timeout': 30,
-                'sslmode': 'require',
             }
         }
     elif db_uri and db_uri.startswith('sqlite'):

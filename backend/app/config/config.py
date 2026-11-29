@@ -22,8 +22,11 @@ def _build_safe_db_uri(raw_url):
         parsed = urllib.parse.urlparse(url)
         if parsed.scheme and parsed.hostname:
             drivername = parsed.scheme
-            if drivername not in ('postgresql', 'postgresql+psycopg2', 'sqlite'):
-                drivername = 'postgresql+psycopg2' if drivername.startswith('postgres') else drivername
+            # SQLAlchemy 2.1+ passou a usar 'psycopg' (v3) como driver padrao de
+            # 'postgresql://'. O projeto instala apenas psycopg2-binary, entao
+            # forca o dialeto psycopg2 para evitar ModuleNotFoundError no boot.
+            if drivername.startswith('postgres'):
+                drivername = 'postgresql+psycopg2'
             username = urllib.parse.unquote(parsed.username) if parsed.username else None
             password = urllib.parse.unquote(parsed.password) if parsed.password else None
             host = parsed.hostname

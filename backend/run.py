@@ -93,14 +93,17 @@ else:
     print(f"[DB] DATABASE_URL não encontrada. Fallback para SQLite local.")
 
 app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
-# Pool de conexões estável para PostgreSQL (evita "connection refused" no Render/Supabase)
+# Pool de conexões estável para PostgreSQL.
+# O sslmode NÃO é mais forçado aqui: ele vem da própria DATABASE_URL
+# (ex.: ...?sslmode=require no Supabase). Assim o mesmo código conecta tanto
+# em Postgres remoto com SSL quanto no Postgres local do Docker (sem SSL).
 app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
     'pool_size': 5,
     'max_overflow': 10,
     'pool_recycle': 120,
     'pool_pre_ping': True,
     'connect_args': (
-        {'connect_timeout': 30, 'sslmode': 'require'} if _is_postgres
+        {'connect_timeout': 30} if _is_postgres
         else {'check_same_thread': False} if 'sqlite' in str(app.config['SQLALCHEMY_DATABASE_URI']) else {}
     )
 }
@@ -436,9 +439,10 @@ def migrate_missing_columns():
                                 default_for_new = " DEFAULT 0"
                             else:
                                 default_for_new = " DEFAULT ''"
-                            stmt = f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type} {nullable}{default_for_new}"
+                            # "user" e palavra reservada no Postgres: table_name precisa de aspas
+                            stmt = f'ALTER TABLE "{table_name}" ADD COLUMN {col_name} {col_type} {nullable}{default_for_new}'
                         else:
-                            stmt = f"ALTER TABLE {table_name} ADD COLUMN {col_name} {col_type} {nullable}{default_sql}"
+                            stmt = f'ALTER TABLE "{table_name}" ADD COLUMN {col_name} {col_type} {nullable}{default_sql}'
                         with db.engine.connect() as conn:
                             conn.execute(text(stmt))
                             conn.commit()
